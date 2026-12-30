@@ -83,13 +83,14 @@ internal sealed record Command(string Name, string Token = "", long Window = 0, 
         paused = Paused,
         keys = NativeInput.Keys.Keys,
         typing = "Each key is held for about 150 ms and a mouse button for about 100 ms, both varied. type takes roughly 0.2-0.25 s per character: " +
-            "split text over 256 UTF-16 units into several type steps. It inserts at the caret: to replace a field's content, send Ctrl+A first. " +
+            "paste long text instead, see clipboard. Both insert at the caret: to replace a field's content, send Ctrl+A first. " +
             "set-value is turned off for now. changed/partly_typed: some characters arrived; observe and check before continuing. " +
             "Keys carry scan codes. type uses real keys where the layout has them; Chinese text, emoji and all text while an input method is in native mode are Unicode input without a key code.",
         clicking = "click and focus are turned off for now. click-at with element presses the real mouse button at a random point inside the control and needs no screenshot; that also gives an input field the focus. " +
             "Use x, y only for what is not listed as a control, with a screenshot. PNG coordinates are the element's bounds minus screenshot.x and screenshot.y. Vary the point instead of always using the centre.",
         clipboard = "Ctrl+C and Ctrl+X replace the user's clipboard; Ctrl+V pastes whatever is in it. Use them only when the task needs it, and check the result. " +
-            "The tool itself never reads or returns clipboard contents.",
+            "To enter long or multi-line text, put it on the clipboard yourself (outside this tool) right before, then send key Ctrl+V to the field, and tell the user that their clipboard was replaced. " +
+            "The tool itself never reads, writes or returns clipboard contents.",
         menus = "After secondary, an open menu's items are listed as MenuItem. Choose one with click-at and its element, without x and y; no screenshot is needed. click-at x, y elsewhere in the window closes the menu. " +
             "Other actions return busy/menu_open while it is open. Items with sensitive names are not listed and cannot be used.",
         pointer = "move/move-at hover only. move-random is one movement-only gesture: broad curves with varying directions " +
