@@ -38,15 +38,21 @@ internal static partial class Checks
         {
             foreach (var name in new[] { "click", "focus" })
                 ExpectFailure("unsupported", "command_disabled", () => f.Run(name, new { revision, element = 2 }, LocalSlot));
+            ExpectFailure("unsupported", "command_disabled", () => f.Run("set-value", new { revision, element = 3, text = "新" }, LocalSlot));
+            // One disabled step refuses the whole list before anything is sent.
+            ExpectFailure("unsupported", "command_disabled", () => Send(f, revision, Do("click-at", 3),
+                new Dictionary<string, object> { ["do"] = "set-value", ["element"] = 3, ["text"] = "新" }));
             // The refused commands did not use up the observation.
-            f.Run("move", new { revision, element = 2 }, LocalSlot);
+            var after = f.Run("move", new { revision, element = 2 }, LocalSlot).GetProperty("after");
+            Require(after.GetProperty("elements").EnumerateArray().All(e => !e.GetProperty("canSetValue").GetBoolean()), "set-value is still offered on a control.");
         }
         finally
         {
             Command.AllowPaused = true;
         }
         var commands = JsonSerializer.SerializeToElement(Command.Help, Program.Json).GetProperty("commands");
-        Require(f.Desktop.Sent.Count == 0 && !commands.TryGetProperty("click", out _) && !commands.TryGetProperty("focus", out _) &&
+        Require(f.Desktop.Sent.Count == 0 && f.Desktop.Events.All(e => e.Kind != "left-down") &&
+            new[] { "click", "focus", "set-value" }.All(name => !commands.TryGetProperty(name, out _)) &&
             commands.TryGetProperty("click-at", out _), "A disabled command ran or is still offered.");
         f.Run("revoke", slot: LocalSlot);
     }
@@ -64,7 +70,7 @@ internal static partial class Checks
         }
         (string Name, Action Check)[] checks =
         [
-            ("click and focus are turned off before anything is used", PausedCommands),
+            ("click, focus and set-value are turned off before anything is used", PausedCommands),
             ("strict UTF-8 requests and protected targets", Requests),
             ("consent, selection, scope, lifetime and revocation", Consent),
             ("latest observation only, isolated per grant", LatestOnly),

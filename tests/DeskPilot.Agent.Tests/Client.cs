@@ -78,6 +78,9 @@ internal sealed class Client(StreamWriter input, StreamReader output)
             !schema.GetProperty("additionalProperties").GetBoolean() &&
             !properties.GetProperty("input").GetProperty("additionalProperties").GetBoolean() &&
             schema.GetProperty("required").GetArrayLength() == 2, "Unsafe or incomplete command schema.");
+        var verbs = properties.GetProperty("input").GetProperty("properties").GetProperty("steps").GetProperty("items")
+            .GetProperty("properties").GetProperty("do").GetProperty("enum").EnumerateArray().Select(v => v.GetString()!).ToArray();
+        Require(verbs.Contains("type") && !verbs.Intersect(Command.Paused).Any(), "A disabled command is offered as a step.");
         await Ping();
     }
 

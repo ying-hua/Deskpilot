@@ -48,13 +48,13 @@ description: 通过本地 Windows 工具操作单个应用窗口：观察、还�
 1. **不要单独 `observe`。** `authorize` 直接附上当时的画面，每个动作都会先等画面稳定，新画面都放在 `after` 里返回，含下一个 `revision`（`authorize` 返回 `reused: true` 时没有 `after`，要自己 `observe`）。直接看 `after` 接着做，不要自己 `sleep`。
 2. **能预见的步骤一次发出。** 看到表单就把要点的、要填的、要选的全放进一个 `steps`，不要一步一次。
 3. **按控件点，不看图。** `click-at` 给 `element` 就行，落点在控件内随机，用真实鼠标左键。只有要核对版面，或目标不在控件列表里，才要截图（`then: "screenshot"`）。
-4. **长文本用 `set-value`**，`type` 每字约 0.2–0.25 秒。`set-value` 对网页富文本不生效时再用 `type`。
+4. **输入文字用 `type`**，每字约 0.2–0.25 秒，每步最多 256 个 UTF-16 单元，更长的拆成几步。它在光标处插入；要替换原有内容，先对同一控件发 `Ctrl+A`。
 5. 想好了就发，不必为界面上的小步骤反复推敲；错了会停下并把新画面给你。
 
 ```json
 {"command":"steps","task":"draft-01","input":{"revision":7,"steps":[
   {"do":"click-at","element":12},
-  {"do":"set-value","element":12,"text":"标题"},
+  {"do":"type","element":12,"text":"标题"},
   {"do":"click-at","element":20},
   {"do":"wait","name":"科技"},
   {"do":"click-at","name":"科技","role":"ListItem"}
@@ -63,7 +63,7 @@ description: 通过本地 Windows 工具操作单个应用窗口：观察、还�
 
 ### `steps` 的规则
 
-- `do` 可以是 `click-at`、`secondary`、`move`、`set-value`（`text`）、`type`（`text`）、`key`（`key`）、`scroll`（`ticks`）、`wait`。最多 8 步，不支持坐标。
+- `do` 可以是 `click-at`、`secondary`、`move`、`type`（`text`）、`key`（`key`）、`scroll`（`ticks`）、`wait`。最多 8 步，不支持坐标。
 - 目标二选一：`element` 是**最近一次观察**里的编号，后面几步也用它；`name` 是控件的完整名称（重名时加 `role`），用来找前一步操作后才出现的东西，最多等 2.5 秒。
 - `wait`：`{"name":…}` 等它出现，`{"name":…,"gone":true}` 等它消失，`{"ms":500}` 纯等待。`ms` 为上限，最长 15000，按名称等待时默认 5000。
 - 每一步动手前都重新核对自己的目标。第一个失败的步骤会让后面的都不执行。返回 `done`、`total`、`stopped`（`step`、`error`、`reason`、`message`、`partly`）和 `after`。`partly: true` 表示这一步可能已经生效一部分，先看 `after` 再决定。
@@ -118,7 +118,7 @@ description: 通过本地 Windows 工具操作单个应用窗口：观察、还�
 
 1. 在原窗口点上传按钮，再用原任务名 `revoke`。Esc 急停同一时间只能属于一个 `control` 任务，不先撤销，对话框授权会失败。
 2. 换一个任务名执行 `windows`，找到新出现的对话框窗口。它可能属于同名程序的另一个进程，并混有几个很小的辅助窗口，选尺寸像对话框的那个，再 `authorize`。
-3. 用一次 `steps`：对文件名输入框（`automationId` 为 `1148` 的 `Edit`）`set-value` 填完整路径，再 `click-at` “打开”（`automationId` 为 `1`）。
+3. 用一次 `steps`：对文件名输入框（`automationId` 为 `1148` 的 `Edit`）`click-at`、`key` 发 `Ctrl+A`、`type` 填完整路径，再 `click-at` “打开”（`automationId` 为 `1`）。按钮被路径建议列表挡住（`obscured`）时，核对路径后对输入框单独发 `Enter`。
 4. 对话框关闭后窗口就不存在了，此时 `after.error` 为 `closed` 是正常的，该任务的授权随之结束；MCP 不用再 `revoke`，独立 CLI 仍要。然后回到原任务名重新 `windows`、`authorize`，看 `after` 确认文件已载入。
 
 ## 单个动作
@@ -133,12 +133,11 @@ description: 通过本地 Windows 工具操作单个应用窗口：观察、还�
 | `secondary` | `element`。右击一次，菜单项以 `MenuItem` 出现在 `after` 里。 |
 | `move` / `move-at` | `element` / `x, y`。只悬停，不点击。 |
 | `scroll` | `element` 或 `x, y`，加 `ticks`：正数向上，负数向下，绝对值 1–3。 |
-| `set-value` | `element, text`。仅 `canSetValue`，整体替换，可为空，至多 2048 个 UTF-16 单元。 |
 | `type` | `element, text`。仅当前已聚焦且 `canType` 的控件，1–256 个 UTF-16 单元，无控制字符。`changed/partly_typed` 表示只输入了一部分，核对后再补。 |
 | `key` | `element, key`。仅当前焦点。键名见工具定义或 `help.keys`，大小写须一致；不含 Win、Alt、关闭窗口或开发者工具的组合。Esc 保留给用户急停。 |
 | `drag` | `x, y, toX, toY`。任一轴最多 2048 像素。 |
 | `move-random` | 可选 `segments`，2–8，默认 5。仅当用户明确要求随机移动时使用，只移动不点击。窗口短边至少 200、长边至少 320 像素，限 15 秒，不自动重试。 |
-| `click`、`focus` | **暂时停用**，返回 `unsupported/command_disabled`，改用 `click-at`。 |
+| `click`、`focus`、`set-value` | **暂时停用**，返回 `unsupported/command_disabled`。点击和聚焦改用 `click-at`，输入文字改用 `type`。 |
 
 坐标要求刚取得的 PNG，按**原图像素**从左上角零起，不是缩略图位置或屏幕坐标：控件的 `bounds` 减去 `screenshot.x`、`screenshot.y`。落点不要总取中心。`click-at` 和 `drag` 会比较落点附近约 8–24 像素的画面，变了就返回 `changed`。
 
@@ -146,7 +145,7 @@ description: 通过本地 Windows 工具操作单个应用窗口：观察、还�
 
 ## 复制与粘贴
 
-- `Ctrl+C`、`Ctrl+X` 会覆盖用户当前的剪贴板，`Ctrl+V` 会贴出里面的任何内容。只在任务需要时使用；内容已知时优先用 `set-value` 或 `type`，不动剪贴板。
+- `Ctrl+C`、`Ctrl+X` 会覆盖用户当前的剪贴板，`Ctrl+V` 会贴出里面的任何内容。只在任务需要时使用；内容已知时优先用 `type`，不动剪贴板。
 - 用一次 `steps`：`click-at` 点目标输入框，再对同一个 `element` 发组合键，如 `Ctrl+V`。焦点不在它上面时按键会被拒绝。
 - 粘贴后看返回的 `after` 核对。不清楚剪贴板内容时，不要粘贴到会直接发送或公开的地方。
 
