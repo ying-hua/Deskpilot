@@ -110,7 +110,7 @@ internal static partial class Checks
         Reject("bad_request", () => f.Run("move-random", new { segments = 5 }, slot));
         Reject("bad_request", () => f.Run("move-random", new { revision = 1 }));
         f.Run("windows", slot: slot);
-        f.Run("authorize", new { window = f.Desktop.Window.Id, access = "read" }, slot);
+        f.Run("authorize", new { window = f.Desktop.Window.Id, access = "read", then = "none" }, slot);
         f.Run("observe", slot: slot);
         Reject("invalid_ticket", () => f.Run("move-random", new { revision = 1 }, slot));
         Require(f.Desktop.Events.Count == 0, "A read-only grant moved the pointer.");
@@ -121,7 +121,7 @@ internal static partial class Checks
             var d = local.Desktop;
             var start = d.Position;
             local.Run("windows", slot: slot);
-            local.Run("authorize", new { window = d.Window.Id, access = "control" }, slot);
+            local.Run("authorize", new { window = d.Window.Id, access = "control", then = "none" }, slot);
             var stale = local.Run("observe", slot: slot).GetProperty("revision").GetInt32();
             var revision = local.Run("observe", new { screenshot = true }, slot).GetProperty("revision").GetInt32();
             Reject("invalid_ticket", () => local.Run("move-random", new { revision = stale }, slot));

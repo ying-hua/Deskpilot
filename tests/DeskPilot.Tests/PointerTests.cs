@@ -242,7 +242,7 @@ internal static partial class Checks
         var d = f.Desktop;
         const string slot = "hover-fixture";
         f.Run("windows", slot: slot);
-        f.Run("authorize", new { window = d.Window.Id, access = "control" }, slot);
+        f.Run("authorize", new { window = d.Window.Id, access = "control", then = "none" }, slot);
         int Observe(bool screenshot = false) =>
             f.Run("observe", new { screenshot }, slot).GetProperty("revision").GetInt32();
         var first = Observe();

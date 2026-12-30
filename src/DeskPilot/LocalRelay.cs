@@ -31,7 +31,7 @@ internal sealed partial class TicketStore
     // Hold the slot exclusively for this command. Never export a bearer token to the caller.
     internal sealed class Relay(FileStream file, byte[] entropy, string name, TicketStore store, string binding) : IDisposable
     {
-        private RelayState? active;
+        private RelayState? active, granted;
         internal string Binding { get; } = binding;
         internal Saved<Grant>? Reuse { get; private set; }
         internal string? ActiveKey => active?.Main.Token;
@@ -46,6 +46,8 @@ internal sealed partial class TicketStore
                 if (name == "revoke")
                 {
                     Replace(file, []);
+                    if (state.Action != null)
+                        store.DiscardObservation(state.Action.Token);
                     return command with { Token = state.Main.Token };
                 }
                 active = state;
@@ -77,6 +79,8 @@ internal sealed partial class TicketStore
                 }
                 active = state with { Action = null, Revision = 0 };
                 Replace(file, Protect(active, entropy));
+                if (state.Action != null && selected != state.Action)
+                    store.DiscardObservation(state.Action.Token);
                 return command with { Token = selected.Token };
             }
 
@@ -97,11 +101,20 @@ internal sealed partial class TicketStore
 
         internal void Remember(Issued? issued, int revision)
         {
-            if (name == "observe" && active != null)
-                Replace(file, Protect(active with { Action = issued, Revision = revision }, entropy));
+            // Observations, including the one that follows an action, belong to the active grant.
+            if (active != null)
+                Replace(file, Protect(active = active with { Action = issued, Revision = revision }, entropy));
             else if (issued != null)
-                Replace(file, Protect(new RelayState(name, issued), entropy));
+            {
+                var state = new RelayState(name, issued);
+                Replace(file, Protect(state, entropy));
+                if (name == "authorize")
+                    granted = state;
+            }
         }
+
+        // Authorization succeeded. The observation returned with it belongs to the new grant.
+        internal void Follow() => active = granted;
 
         public void Dispose() => file.Dispose();
     }

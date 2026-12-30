@@ -18,6 +18,13 @@ internal sealed class FakeDesktop : IDesktop, IPointer
         true, false, true, true, null, true, true, null, null), "edit", "initial", null);
     internal AppId App = new("Fixture!App", "Fixture_1.0");
     internal Control? MenuItem;
+    internal List<Control> Extra { get; } = [];
+    public bool Live => false;
+    public Task Pause(int milliseconds, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return Task.CompletedTask;
+    }
     internal bool UserConsents = true, Hit = true, Truncated;
     internal int Prompts, Inspections, Captures, Launches, Listings;
     internal Action? BeforeFinal, BeforeInspect;
@@ -59,7 +66,7 @@ internal sealed class FakeDesktop : IDesktop, IPointer
         BeforeInspect?.Invoke();
         var root = new Control(new Node(1, 0, "Window", "测试夹具", "", new Bounds(Window.X, Window.Y, Window.Width, Window.Height),
             true, false, false, false, null, false, false, null, null), "root", "window", null);
-        return new Tree(MenuItem == null ? [root, Button, Edit] : [root, Button, Edit, MenuItem], Truncated);
+        return new Tree(MenuItem == null ? [root, Button, Edit, .. Extra] : [root, Button, Edit, MenuItem, .. Extra], Truncated);
     }
     public Task<Frame> Capture(WindowInfo window, CancellationToken token)
     {
@@ -138,6 +145,8 @@ internal sealed class FakeDesktop : IDesktop, IPointer
         BeforeFinal?.Invoke();
         revalidate();
         Sent.Add(plan);
+        if (plan.Command.Name == "set-value")
+            Edit = Edit with { ContentHash = "set to " + plan.Command.Text };
         if (plan.Command.Name == "click")
             Record("uia-" + plan.Element?.View.Click, plan.From);
     }

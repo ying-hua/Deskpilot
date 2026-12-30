@@ -92,6 +92,12 @@ internal static partial class Checks
             ("single physical clicks, wheel and both curved drag legs", PhysicalActions),
             ("focus, cursor, clock, stale button and occlusion during motion", Interruptions),
             ("drag release on input, cancellation and loss of focus", DragRelease),
+            ("steps: one call, own targets, appearing items, one new revision", StepSequence),
+            ("steps: consequential, unlabelled and Enter steps need their own call", StepsNeedOwnCall),
+            ("steps: user changes, missing or ambiguous names and Esc stop the rest", StepsStop),
+            ("steps: strict fields", StepRequests),
+            ("the observation after an action: revision, reaction, failure ends control", AfterAction),
+            ("click-at and scroll by element, not on frames or the page", ByElement),
             ("only the target counts: the rest of the page may change", TargetOnly),
             ("a moving mouse is taken over for moves, presses and drags", Takeover),
             ("default move-random dispatch and movement-only trace", () => RandomTrajectory(args is ["--trajectory"])),
@@ -178,7 +184,7 @@ internal static partial class Checks
         using var f = new Fixture();
         const string slot = "notes";
         f.Run("windows", slot: slot);
-        f.Run("authorize", new { window = f.Desktop.Window.Id, access = "control" }, slot);
+        f.Run("authorize", new { window = f.Desktop.Window.Id, access = "control", then = "none" }, slot);
         Require(f.Run("windows", slot: slot).GetProperty("authorized").GetBoolean(), "The active task lost its window.");
         Reject("local_in_use", () => f.Run("apps", slot: slot));
         Reject("invalid_ticket", () => f.Run("observe", slot: "different"));

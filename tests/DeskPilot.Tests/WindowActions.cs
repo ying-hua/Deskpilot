@@ -27,7 +27,7 @@ internal static partial class Checks
             "Minimized observation read content, restored, or omitted the explicit restore step.");
         var restored = f.Run("restore", new { revision }, LocalSlot);
         Require(restored.GetProperty("restored").GetBoolean() && !restored.GetProperty("foreground").GetBoolean() &&
-            restored.GetProperty("observeAgain").GetBoolean() && d.Operations.SequenceEqual(["restore"]),
+            restored.GetProperty("after").GetProperty("elements").GetArrayLength() == 3 && d.Operations.SequenceEqual(["restore"]),
             "Restore attempted activation or reported the wrong state.");
         ExpectFailure("invalid_ticket", "observation_unavailable", () => f.Run("activate", new { revision }, LocalSlot));
         int Observe() => f.Run("observe", slot: LocalSlot).GetProperty("revision").GetInt32();
@@ -35,7 +35,7 @@ internal static partial class Checks
         Reject("not_foreground", () => f.Run("type", new { revision = Observe(), element = 3, text = "不发送" }, LocalSlot));
         var activated = f.Run("activate", new { revision = Observe() }, LocalSlot);
         Require(!activated.GetProperty("restored").GetBoolean() && activated.GetProperty("foreground").GetBoolean() &&
-            activated.GetProperty("observeAgain").GetBoolean() && d.Operations.SequenceEqual(["restore", "foreground"]),
+            activated.GetProperty("after").GetProperty("foreground").GetBoolean() && d.Operations.SequenceEqual(["restore", "foreground"]),
             "Activation restored twice or did not report foreground.");
         Reject("already_active", () => f.Run("activate", new { revision = Observe() }, LocalSlot));
         Require(d.Sent.Count == 0 && d.Events.Count == 0 && d.Prompts == 1, "Placement emitted input or reauthorized.");
