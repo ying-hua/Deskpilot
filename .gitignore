@@ -1,0 +1,11 @@
+# 构建产物，由 build*.ps1 重新生成
+bin/
+obj/
+artifacts/
+
+# 编辑器与本机设置
+.vs/
+.vscode/
+.idea/
+*.user
+.claude/settings.local.json

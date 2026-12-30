@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <OutputType>Exe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\DeskPilot.Windowing\DeskPilot.Windowing.csproj" />
+    <Compile Include="..\..\src\DeskPilot.Indicator\BorderPainter.cs" Link="BorderPainter.cs" />
+    <Compile Include="..\..\src\DeskPilot.Indicator\PointerPainter.cs" Link="PointerPainter.cs" />
+    <Compile Include="..\..\src\DeskPilot.Indicator\IndicatorLifetime.cs" Link="IndicatorLifetime.cs" />
+  </ItemGroup>
+</Project>
