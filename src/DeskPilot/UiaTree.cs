@@ -19,7 +19,8 @@ internal static class UiaTree
 
     internal static Tree Read(LiveWindow window)
     {
-        var request = new CacheRequest { TreeScope = TreeScope.Element, TreeFilter = Automation.RawViewCondition };
+        // One request for the whole tree. Asking for every control on its own takes several times as long in a browser.
+        var request = new CacheRequest { TreeScope = TreeScope.Subtree, TreeFilter = Automation.RawViewCondition };
         foreach (var property in Properties)
             request.Add(property);
         AutomationElement root;
@@ -27,7 +28,6 @@ internal static class UiaTree
             root = AutomationElement.FromHandle((nint)window.Info.Id);
         var nodes = new List<Control>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var walker = TreeWalker.RawViewWalker;
         var truncated = false;
 
         void Visit(AutomationElement element, int parent, int depth, bool inMenu)
@@ -39,8 +39,9 @@ internal static class UiaTree
             }
             if (element.Cached.ProcessId != window.Info.Pid)
             {
-                if (element.Cached.ControlType == ControlType.Pane && walker.GetFirstChild(element) == null && element.Current.Name.Length == 0 &&
-                    DesktopGuard.IsRenderSurface(element.Current.NativeWindowHandle, element.Cached.ProcessId, window.Target))
+                if (element.Cached.ControlType == ControlType.Pane && element.CachedChildren.Count == 0 &&
+                    DesktopGuard.IsRenderSurface(element.Current.NativeWindowHandle, element.Cached.ProcessId, window.Target) &&
+                    element.Current.Name.Length == 0)
                     return;
                 throw Refusal.Protected(Protection.UiaOwnerUnverified);
             }
@@ -50,12 +51,11 @@ internal static class UiaTree
             var id = nodes.Count + 1;
             inMenu = inMenu || depth > 0 && DesktopGuard.IsMenuWindow(element.Cached.NativeWindowHandle, window.Target);
             nodes.Add(ReadControl(window, element, runtime, id, parent, inMenu));
-            var child = walker.GetFirstChild(element, request);
-            while (child != null && !truncated)
+            foreach (AutomationElement child in element.CachedChildren)
             {
+                if (truncated)
+                    break;
                 Visit(child, id, depth + 1, inMenu);
-                if (!truncated)
-                    child = walker.GetNextSibling(child, request);
             }
         }
 
@@ -112,6 +112,9 @@ internal static class UiaTree
         var writable = hasValue && Property(ValuePattern.IsReadOnlyProperty) is false && TextField(type);
         var canType = writable;
         string? value = null;
+        // The whole tree was read in one go, so a field may have become a password field since.
+        if (Editable(window, type, hasValue))
+            Policy.CheckControl(element.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true) as bool?, true, cached.AutomationId);
         if (hasValue)
             value = element.GetCurrentPropertyValue(ValuePattern.ValueProperty, true) as string;
         else if (TextField(type) && Property(AutomationElement.IsTextPatternAvailableProperty) is true)
@@ -128,8 +131,10 @@ internal static class UiaTree
             Policy.Label(cached.AutomationId), PhysicalBounds(cached.BoundingRectangle), cached.IsEnabled && !hidden,
             cached.IsOffscreen, cached.IsKeyboardFocusable && !hidden, cached.HasKeyboardFocus && !inMenu, click, writable, canType,
             toggle?.ToString(), selected);
-        return new Control(view, runtime, Digest.Of(new { name, cached.AutomationId, value }), element, inMenu);
+        return new Control(view, runtime, Content(name, cached.AutomationId, value), element, inMenu);
     }
+
+    private static string Content(string name, string automationId, string? value) => Digest.Of(new { name, AutomationId = automationId, value });
 
     internal static Bounds? PhysicalBounds(System.Windows.Rect rect)
     {
@@ -179,7 +184,7 @@ internal static class UiaTree
     {
         try
         {
-            return control?.Native?.Current is { HasKeyboardFocus: true, IsPassword: false };
+            return control?.Native?.Current is { } now && (now.IsPassword ? throw Refusal.Protected(Protection.SensitiveControl) : now.HasKeyboardFocus);
         }
         catch (ElementNotAvailableException)
         {
@@ -200,7 +205,8 @@ internal static class UiaTree
         if (plan.Command.Name == "set-value")
         {
             var value = Pattern<ValuePattern>(element, ValuePattern.Pattern);
-            if (value.Current.IsReadOnly)
+            // The last look before the text is replaced: the user may have typed something since the tree was read.
+            if (value.Current.IsReadOnly || Content(element.Current.Name, element.Current.AutomationId, value.Current.Value) != control.ContentHash)
                 throw Refusal.Changed();
             operation = () => value.SetValue(plan.Command.Text);
         }

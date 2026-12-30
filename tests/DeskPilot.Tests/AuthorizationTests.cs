@@ -25,7 +25,7 @@ internal static partial class Checks
     }
 
     private static JsonElement LocalAuthorize(Fixture fixture, string access = "control", long? window = null) =>
-        fixture.Run("authorize", new { window = window ?? fixture.Desktop.Window.Id, access }, LocalSlot);
+        fixture.Run("authorize", new { window = window ?? fixture.Desktop.Window.Id, access, then = "none" }, LocalSlot);
 
     private static JsonElement LocalStart(Fixture f, string access = "control")
     {
@@ -82,7 +82,7 @@ internal static partial class Checks
                 using var f = new Fixture { Consent = consent };
                 f.Desktop.UserConsents = false;
                 f.Run("windows", slot: LocalSlot);
-                var grant = f.Run("authorize", new { window = f.Desktop.Window.Id, access, initiator = "user" }, LocalSlot);
+                var grant = f.Run("authorize", new { window = f.Desktop.Window.Id, access, initiator = "user", then = "none" }, LocalSlot);
                 Require(Text(grant, "access") == access && f.Desktop.Prompts == 0 && form.Windows == 0 &&
                     f.Indicator.Starts == (access == "control" ? 1 : 0), "A user request prompted, or lost its border.");
                 f.Run("revoke", slot: LocalSlot);
@@ -203,7 +203,7 @@ internal static partial class Checks
         d.MenuItem = paste;
         f.Run("click", new { revision = Revision(), element = 4 }, LocalSlot);
         Require(d.Sent.Single().Element?.Runtime == "paste" && Inner(paste.View.Bounds!.Value).Contains(d.Position), "The menu item was not clicked once.");
-        // The same item with a real press at a random point, while ordinary controls and mixed fields are refused.
+        // The same item with a real press at a random point, while ordinary controls behind it and mixed fields are refused.
         foreach (var bad in new object[] { new { revision = 1, element = 4, x = 1, y = 1 }, new { revision = 1, element = 0 }, new { revision = 1 } })
             Reject("bad_request", () => f.Run("click-at", bad, LocalSlot));
         Reject("busy", () => f.Run("click-at", new { revision = Revision(), element = 2 }, LocalSlot));
@@ -221,7 +221,7 @@ internal static partial class Checks
         // The menu closes, and the keyboard works again under the same grant.
         d.MenuItem = null;
         d.Input = d.Input with { Menu = false };
-        Reject("unsupported", () => f.Run("click-at", new { revision = Revision(), element = 2 }, LocalSlot));
+        f.Run("click-at", new { revision = Revision(), element = 2 }, LocalSlot);
         f.Run("key", new { revision = Revision(), element = 3, key = "Ctrl+V" }, LocalSlot);
         Require(d.Sent.Count == 2 && d.Prompts == 1 && f.Indicator.Starts == 1, "An open menu ended or replaced the grant.");
         Require(Policy.HideMenuItem("导入密码") && !Policy.HideMenuItem("粘贴(P) Ctrl+V"), "The wrong menu entry was hidden.");

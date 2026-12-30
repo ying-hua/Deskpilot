@@ -73,9 +73,11 @@ internal sealed record FrameStamp(int X, int Y, int Width, int Height, byte[] Ti
 }
 
 // Print covers everything about a control except where it is.
-internal sealed record Seen(string Print, Bounds? Area)
+// Same names the control whatever its state, so a later step can find it after an earlier one changed the page.
+internal sealed record Seen(string Print, Bounds? Area, string Same = "", string Content = "", string? Toggle = null)
 {
-    internal static Seen Of(Control control) => new(control.Print, control.View.Bounds);
+    internal static Seen Of(Control control) =>
+        new(control.Print, control.View.Bounds, control.Same, control.ContentHash, control.View.Toggle);
 
     // The cursor may be over the control in one look and not in the other, and many buttons then grow or lift a little.
     internal bool Is(Control control) => Print == control.Print && Close(Area, control.View.Bounds);
@@ -108,6 +110,9 @@ internal sealed record Control(Node View, string Runtime, string ContentHash, Au
 {
     // The number and parent only describe the position in the list and shift when other controls come or go.
     internal string Print => Digest.Of(new { View = View with { Id = 0, Parent = 0, Bounds = null }, Runtime, ContentHash })[..16];
+    // Editors may report their text as their name, so the name does not count for them.
+    internal string Same => Digest.Of(new { Runtime, View.Role, View.AutomationId, Name = Writable ? "" : View.Name, InMenu })[..16];
+    internal bool Writable => View.CanType || View.CanSetValue;
     internal bool Usable => View.Click != null || View.CanType || View.CanSetValue;
 }
 internal sealed record Tree(IReadOnlyList<Control> Controls, bool Truncated)
@@ -133,6 +138,9 @@ internal sealed record Tree(IReadOnlyList<Control> Controls, bool Truncated)
         }
     }
 
+    // Everything a person would notice, to tell whether the window has come to rest.
+    internal string Look => Digest.Of(Controls.Select(c => new { c.Print, c.View.Bounds }));
+
     internal int? Focused => Controls.SingleOrDefault(c => c.View.Focused)?.View.Id;
 }
 
@@ -155,6 +163,9 @@ internal interface IDesktop
     // revalidate runs once before the first key, guard before every further one.
     void Press(ActionPlan plan, Action revalidate, Action guard, Random random, CancellationToken token);
     bool HasFocus(ActionPlan plan);
+    // False in tests: time does not pass, so waiting for something is pointless.
+    bool Live { get; }
+    Task Pause(int milliseconds, CancellationToken token);
 }
 
 internal interface IPointer

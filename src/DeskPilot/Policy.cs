@@ -65,6 +65,52 @@ internal static partial class Policy
     // Browsers list entries such as "Import passwords" next to Paste. Hide the entry instead of refusing the whole menu.
     internal static bool HideMenuItem(string name) => Sensitive().IsMatch(name);
 
+    [GeneratedRegex(@"\b(send|post|publish|submit|delete|remove|discard|erase|buy|purchase|pay|order|checkout|share|reply|forward|overwrite|replace|unsubscribe|uninstall|reset)\b|发布|发表|发送|提交|删除|移除|清空|丢弃|付款|购买|下单|结算|订单|转发|分享|共享|回复|覆盖|替换|注销|退订|卸载|重置",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex Consequential();
+    [GeneratedRegex(@"search|find|搜索|查找", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex Search();
+
+    // Every step but the first acts on something the agent has not seen since. It has to be what it was, unless an
+    // earlier step of the same call changed it: never overwrite what the user has just typed, or flip a switch back.
+    internal static void CheckStep(Command command, Control target, Seen known)
+    {
+        if (known.Toggle != target.View.Toggle || Edits(command) && known.Content != target.ContentHash)
+            throw Refusal.TargetChanged();
+    }
+
+    internal static bool Edits(Command command) => command.Name is "set-value" or "type" ||
+        command.Name == "key" && command.Text.Split('+')[^1] is "Backspace" or "Delete" or "Enter" or "Space" or "V" or "X" or "Z" or "Y";
+
+    // Steps sent together run without anyone looking in between. What may have an effect outside the window, or cannot
+    // be told from its label, has to be an action of its own, after its result so far has been seen.
+    internal static bool NeedsOwnCall(string name, string key, Control target, Tree tree)
+    {
+        if (name is not ("click-at" or "key"))
+            return false;
+        if (name == "key" && (key is "Ctrl+S" || key is "Enter" or "Ctrl+Enter" &&
+            !Search().IsMatch(target.View.Name) && !Search().IsMatch(target.View.AutomationId)))
+            return true;
+        if (target.Writable)
+            return false;
+        var labels = new List<string> { target.View.Name };
+        // The text of a button is a control of its own: look at the button around it, and into a button without a name.
+        var around = target;
+        while (!around.Usable && tree.Controls.FirstOrDefault(c => c.View.Id == around.View.Parent) is { } parent)
+            around = parent;
+        if (around.Usable)
+            labels.Add(around.View.Name);
+        if (target.View.Name.Length == 0)
+        {
+            var inside = new HashSet<int> { target.View.Id };
+            foreach (var view in tree.Controls.Select(c => c.View))
+                if (inside.Contains(view.Parent) && inside.Add(view.Id))
+                    labels.Add(view.Name);
+        }
+        return name == "click-at" && labels.All(string.IsNullOrWhiteSpace) ||
+            labels.Append(target.View.AutomationId).Any(Consequential().IsMatch);
+    }
+
     internal static OcrPage CheckOcr(OcrPage page, Frame frame)
     {
         if (page.Truncated)
@@ -109,20 +155,15 @@ internal sealed record ActionPlan(Command Command, LiveWindow Window, Control? E
             return this;
         var info = Window.Info;
         var visible = new Bounds(info.X, info.Y, info.Width, info.Height);
-        var inner = new HashSet<int> { node.Id };
-        var nested = new List<Bounds>();
-        foreach (var view in tree.Controls.Select(c => c.View))
-            if (inner.Contains(view.Parent) && inner.Add(view.Id) && view.Bounds is { } area &&
-                (view.Click != null || view.CanType || view.CanSetValue))
-                nested.Add(area);
+        var nested = Nested(tree, node).ToArray();
         for (var attempt = 0; attempt < 8; attempt++)
         {
             var point = new Pixel(rect.X + Offset(rect.Width), rect.Y + Offset(rect.Height));
-            if ((InMenu || visible.Contains(point)) && !nested.Any(area => area.Contains(point)) &&
+            if ((InMenu || visible.Contains(point)) && !nested.Any(view => view.Bounds!.Value.Contains(point)) &&
                 this with { From = point } is var aimed && hits(aimed))
                 return aimed;
         }
-        return this;
+        return Covered(tree) ? throw Refusal.Covered() : this;
 
         int Offset(int size)
         {
@@ -132,6 +173,18 @@ internal sealed record ActionPlan(Command Command, LiveWindow Window, Control? E
             while (Math.Abs(share) > 0.35);
             return (int)(size * (0.5 + share));
         }
+    }
+
+    // A press here would go to a smaller control inside this one, such as the delete button of a list entry.
+    internal bool Covered(Tree tree) => Command.Name is "click" or "click-at" or "secondary" && Element?.View is { } node && From is { } point &&
+        Nested(tree, node).Any(view => view.Bounds!.Value.Contains(point) && view.Name != node.Name);
+
+    private static IEnumerable<Node> Nested(Tree tree, Node node)
+    {
+        var inner = new HashSet<int> { node.Id };
+        foreach (var control in tree.Controls)
+            if (inner.Contains(control.View.Parent) && inner.Add(control.View.Id) && control is { Usable: true, View: { Offscreen: false, Bounds: not null } })
+                yield return control.View;
     }
 
     internal static ActionPlan Create(Command command, LiveWindow window, InputState input, Tree tree, FrameStamp? frame)
@@ -190,11 +243,12 @@ internal sealed record ActionPlan(Command Command, LiveWindow Window, Control? E
         var supported = command.Name switch
         {
             "click" => node.Click is not null,
-            "click-at" => control.InMenu,
+            // Not the frame, a scroll bar or the page as a whole: a random point there means nothing.
+            "click-at" => control.InMenu || control.Usable || node.Role is not ("Window" or "Pane" or "Document" or "TitleBar" or "ScrollBar" or "Thumb"),
             "focus" => node.Focusable,
             "set-value" => node.CanSetValue,
             "type" => node.CanType,
-            "move" or "key" or "secondary" => true,
+            "move" or "key" or "secondary" or "scroll" => true,
             _ => false
         };
         if (!supported)

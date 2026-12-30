@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Windows.Automation;
 
 namespace DeskPilot;
@@ -5,6 +6,11 @@ namespace DeskPilot;
 internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketStore.Relay? relay = null,
     Random? motionRandom = null, IAgentConsent? agentConsent = null)
 {
+    // Set just before anything reaches the application. Until then a step may safely be tried again.
+    private bool sent;
+    // The window as an action last saw it before acting, to notice what the action changed.
+    private Tree? before;
+
     internal async Task<object> Run(Command command, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -18,7 +24,13 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
             switch (command.Name)
             {
                 case "windows": return Windows();
-                case "authorize": return await Authorize(command, token);
+                case "authorize":
+                    var (granted, grantKey) = await Authorize(command, token);
+                    if (command.Then == "none")
+                        return granted;
+                    relay?.Follow();
+                    activeGrant = grantKey;
+                    return granted with { After = await After(grantKey, command.Then, null, token) };
                 case "observe":
                     activeGrant = command.Token;
                     return await Observe(command, token);
@@ -28,7 +40,7 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
                 default:
                     var receipt = tickets.Read<Observation>(command.Token, consume: true);
                     activeGrant = receipt.Value.Grant;
-                    return await Act(command, receipt, token);
+                    return command.Name == "steps" ? await RunSteps(command, receipt, token) : await RunOne(command, receipt, token);
             }
         }
         catch (Exception ex) when (EndsControl(Program.ToRefusal(ex)))
@@ -39,9 +51,11 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
         }
     }
 
-    private static bool EndsControl(Refusal failure) =>
-        failure.Reason == "window_identity_changed" ||
-        (failure.Reason != "task_stopped" && failure.Code is "interrupted" or "protected" or "denied"
+    private static bool EndsControl(Refusal failure) => EndsControl(failure.Code, failure.Reason);
+
+    internal static bool EndsControl(string code, string reason) =>
+        reason == "window_identity_changed" ||
+        (reason != "task_stopped" && code is "interrupted" or "protected" or "denied"
             or "input_incomplete" or "unavailable" or "internal_error");
 
     private string? Expose(Issued? issued, int revision = 0)
@@ -104,7 +118,7 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
             throw new Refusal("denied", "The user did not grant permission. Stop.");
     }
 
-    private async Task<object> Authorize(Command command, CancellationToken token)
+    private async Task<(Granted, string)> Authorize(Command command, CancellationToken token)
     {
         var choices = tickets.Read<WindowChoices>(command.Token, consume: true);
         var identity = choices.Value.Items.SingleOrDefault(w => w.Id == command.Window) ?? throw Refusal.SelectionUnavailable();
@@ -135,7 +149,9 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
                 if (!Same(Resolve(identity.Id), window))
                     throw Refusal.Changed();
             }
-            var grant = new Grant(window.Target, command.Control, LocalBinding: relay?.Binding, IndicatorId: indicatorId);
+            var grant = new Grant(window.Target, command.Control, LocalBinding: relay?.Binding, IndicatorId: indicatorId,
+                // Not from one again, so that a number left over from an earlier authorization does not fit this one.
+                Revision: Random.Shared.Next(1, 100) * 100);
             tickets.RequireActive(grant);
             token.ThrowIfCancellationRequested();
             issued = tickets.Issue(grant, TicketStore.GrantSeconds, expires);
@@ -144,9 +160,7 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
             tickets.RequireActive(grant);
             token.ThrowIfCancellationRequested();
             committed = true;
-            if (relay == null)
-                return new { ok = true, grant = exposed, access, issued.ExpiresUtc };
-            return new { ok = true, reused = false, grant = exposed, access, issued.ExpiresUtc };
+            return (new Granted(true, relay == null ? null : false, exposed, access, issued.ExpiresUtc), issued.Token);
         }
         finally
         {
@@ -159,6 +173,10 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
             }
         }
     }
+
+    private sealed record Granted(bool Ok, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Reused,
+        string? Grant, string Access, DateTimeOffset ExpiresUtc,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? After = null);
 
     private object Revoke(string grant)
     {
@@ -375,7 +393,7 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
         }
     }
 
-    private async Task<object> ChangePlacement(string name, Saved<Observation> receipt, Grant grant,
+    private async Task<Acted> ChangePlacement(string name, Saved<Observation> receipt, Grant grant,
         Sample sample, CancellationToken token)
     {
         var window = sample.Window;
@@ -441,10 +459,296 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
                     : "The window was not minimized. Windows did not confirm foreground activation. The user may be working elsewhere. Do not force it.",
                     "foreground_denied") { Restored = restored, Foreground = input.Foreground == id };
         }
-        return new { ok = true, dispatched = name, restored, foreground = input.Foreground == id, observeAgain = true };
+        return new Acted(name, Restored: restored, Foreground: input.Foreground == id);
     }
 
-    private async Task<object> Act(Command command, Saved<Observation> receipt, CancellationToken token)
+    // What an action answers. After is the observation that followed it, or why there is none.
+    private sealed record Acted(string Dispatched,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Segments = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Restored = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Foreground = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Done = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Total = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? Stopped = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Reacted = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Settled = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] object? After = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? ObserveAgain = null)
+    {
+        [JsonPropertyOrder(-1)]
+        public bool Ok => true;
+    }
+
+    private async Task<object> RunOne(Command command, Saved<Observation> receipt, CancellationToken token)
+    {
+        sent = false;
+        var acted = await Act(command, receipt, token);
+        return await Finish(acted, receipt.Value.Grant, command.Then, 1, token);
+    }
+
+    private async Task<Acted> Finish(Acted acted, string key, string then, int done, CancellationToken token)
+    {
+        if (then == "none")
+            return acted with { ObserveAgain = true };
+        try
+        {
+            var rest = new Rest();
+            var after = await After(key, then, rest, token);
+            return acted with { After = after, Reacted = rest.Reacted, Settled = rest.Settled, ObserveAgain = after is Failure ? true : null };
+        }
+        catch (Exception ex) when (Program.ToRefusal(ex) is var refusal)
+        {
+            // Esc, a timeout or a lost grant. Say what had been done before passing it on.
+            throw new Refusal(refusal.Code, refusal.Message, refusal.Reason) { Done = done };
+        }
+    }
+
+    private sealed class Rest
+    {
+        internal bool? Reacted, Settled;
+        // The first reading after the action, before the user can have changed much.
+        internal Sample? First;
+    }
+
+    // Wait until the window has come to rest, then observe it like the observe command does.
+    private async Task<object> After(string key, string then, Rest? rest, CancellationToken token)
+    {
+        try
+        {
+            if (rest != null)
+                await Settle(key, rest, token);
+            for (var attempt = 1; ; attempt++)
+                try
+                {
+                    return await Observe(new Command("observe", key, Screenshot: then == "screenshot"), token);
+                }
+                catch (Exception ex) when (attempt < 6 && Program.ToRefusal(ex) is { Code: "changed", Reason: not "window_identity_changed" })
+                {
+                    await desktop.Pause(100, token);
+                }
+        }
+        catch (Exception ex) when (Program.ToRefusal(ex) is { Code: not ("interrupted" or "invalid_ticket" or "internal_error") } refusal)
+        {
+            // The action itself went through, so this does not make it a failure. It ends control all the same.
+            if (EndsControl(refusal))
+                tickets.StopGrant(key);
+            return Program.Describe(refusal);
+        }
+    }
+
+    private const int ReactionMs = 600, RestMs = 1500;
+
+    // Compare readings until two in a row are the same. Right after an action nothing may have happened yet.
+    private async Task<Sample?> Settle(string key, Rest rest, CancellationToken token)
+    {
+        var started = Environment.TickCount64;
+        var old = before?.Look;
+        string? last = null;
+        Sample? sample = null;
+        for (var pause = 80; ; pause = 100)
+        {
+            await desktop.Pause(pause, token);
+            var at = Environment.TickCount64;
+            try
+            {
+                sample = await SampleWindow(key, tickets.Read<Grant>(key).Value, false, null, token);
+            }
+            catch (Exception ex) when (Program.ToRefusal(ex) is { Code: "changed", Reason: "changed" })
+            {
+                (sample, last) = (null, null);
+            }
+            var now = Environment.TickCount64;
+            var look = sample?.Tree.Look;
+            rest.First ??= sample;
+            // A reading that failed says nothing about what the action did.
+            rest.Reacted = old == null ? null : rest.Reacted == true || look != null && look != old;
+            // Reading a slow application takes so long that a second reading is not worth it. Then nothing is said about rest.
+            if (look != null && (look == last || now - at > 300) && (rest.Reacted != false || now - started >= ReactionMs || !desktop.Live))
+            {
+                rest.Settled = look == last ? true : null;
+                return sample;
+            }
+            if (now - started >= RestMs)
+            {
+                rest.Settled = false;
+                return sample;
+            }
+            last = look;
+        }
+    }
+
+    private async Task<object> RunSteps(Command command, Saved<Observation> receipt, CancellationToken token)
+    {
+        var key = receipt.Value.Grant;
+        var original = receipt.Value;
+        var steps = command.Steps!;
+        // What every control should hold: as the agent saw it, or as an earlier step of this call left it.
+        var expected = new Dictionary<string, Seen>();
+        foreach (var seen in original.Controls.Values)
+            expected.TryAdd(seen.Same, seen);
+        void Meet(Sample? sample)
+        {
+            foreach (var control in sample?.Tree.Controls ?? [])
+                expected.TryAdd(control.Same, Seen.Of(control));
+        }
+        Sample? current = null;
+        var done = 0;
+        object? stopped = null;
+        async Task<Sample> Look()
+        {
+            for (var attempt = 1; ; attempt++)
+                try
+                {
+                    return await SampleWindow(key, tickets.Read<Grant>(key).Value, false, null, token);
+                }
+                catch (Exception ex) when (attempt < 6 && Program.ToRefusal(ex) is { Code: "changed", Reason: "changed" })
+                {
+                    await desktop.Pause(100, token);
+                }
+        }
+
+        foreach (var step in steps)
+        {
+            token.ThrowIfCancellationRequested();
+            sent = false;
+            try
+            {
+                if (tickets.Read<Grant>(key).Value.Revision != original.Revision)
+                    throw Refusal.ObservationUnavailable();
+                if (step.Command.Name == "wait")
+                {
+                    current = await WaitFor(step, key, Look, token);
+                    // What was waited for has happened already, so nothing more is expected.
+                    before = null;
+                    Meet(current);
+                    done++;
+                    continue;
+                }
+                Control? target = null;
+                for (var attempt = 1; ; attempt++)
+                {
+                    try
+                    {
+                        current ??= await Look();
+                        var aimed = target;
+                        (current, target) = await Locate(step, current, original, Look, token);
+                        // The cursor may have been over the first one already. Do not go on to another of the same name.
+                        if (aimed != null && aimed.Same != target.Same && !(aimed.View.Role == target.View.Role &&
+                            aimed.View.Name == target.View.Name && Seen.Close(aimed.View.Bounds, target.View.Bounds)))
+                            throw Refusal.TargetChanged();
+                        Meet(current);
+                        Policy.CheckStep(step.Command, target, expected[target.Same]);
+                        if (steps.Count > 1 && Policy.NeedsOwnCall(step.Command.Name, step.Command.Text, target, current.Tree))
+                            throw Refusal.NeedsOwnCall();
+                        var now = tickets.Now;
+                        var seen = new Observation(key, original.Revision, current.Window.Info, current.Input,
+                            current.Tree.Controls.ToDictionary(c => c.View.Id, Seen.Of), null);
+                        await Act(step.Command with { Element = target.View.Id }, new Saved<Observation>(now, now.AddSeconds(45), seen), token);
+                        break;
+                    }
+                    catch (Exception ex) when (!sent && attempt < 3 && Program.ToRefusal(ex) is { Code: "changed", Reason: "changed" })
+                    {
+                        // Nothing was sent. Look again; the checks above decide whether it is still the same target.
+                        await desktop.Pause(150, token);
+                        current = null;
+                    }
+                }
+                done++;
+                sent = false;
+                if (done == steps.Count)
+                    break;
+                var rest = new Rest();
+                current = await Settle(key, rest, token);
+                if (rest.First?.Tree.Controls.FirstOrDefault(c => c.Same == target!.Same) is { } left)
+                    expected[left.Same] = Seen.Of(left) with { Content = Policy.Edits(step.Command) ? left.ContentHash : expected[left.Same].Content };
+                Meet(rest.First);
+            }
+            catch (Exception ex) when (Program.ToRefusal(ex) is var refusal)
+            {
+                // Something was sent although the step did not finish: count it as neither done nor untouched.
+                if (EndsControl(refusal) || refusal.Code is "interrupted" or "invalid_ticket")
+                    throw new Refusal(refusal.Code, refusal.Message, refusal.Reason) { Done = done };
+                stopped = new { step = done + 1, error = refusal.Code, reason = refusal.Reason, message = refusal.Message, partly = sent };
+                before = sent ? before : null;
+                break;
+            }
+        }
+        return await Finish(new Acted("steps", Done: done, Total: steps.Count, Stopped: stopped), key, command.Then, done, token);
+    }
+
+    private const int AppearMs = 2500;
+
+    private async Task<Sample> WaitFor(Step step, string key, Func<Task<Sample>> look, CancellationToken token)
+    {
+        var until = Environment.TickCount64 + step.WaitMs;
+        if (step.Name == null)
+        {
+            // In slices, so Esc and the end of the grant are noticed.
+            for (var left = step.WaitMs; left > 0; left -= 200)
+            {
+                await desktop.Pause(Math.Min(left, 200), token);
+                tickets.Read<Grant>(key);
+            }
+            return await look();
+        }
+        while (true)
+        {
+            var sample = await look();
+            // A list cut short does not prove that something is gone.
+            if (Named(step, sample.Tree).Count > 0 ? !step.Gone : step.Gone && !sample.Tree.Truncated)
+                return sample;
+            if (Environment.TickCount64 >= until || !desktop.Live)
+                throw step.Gone ? Refusal.StillThere() : Refusal.NotFound();
+            await desktop.Pause((int)Math.Clamp(until - Environment.TickCount64, 1, 150), token);
+        }
+    }
+
+    private static List<Control> Named(Step step, Tree tree)
+    {
+        var found = tree.Controls.Where(c => c.View.Name.Trim() == step.Name!.Trim() && (step.Role == null || c.View.Role == step.Role) &&
+            !c.View.Offscreen && c.View.Bounds != null && (!c.InMenu || c.View.Role == "MenuItem")).ToList();
+        if (found.Count < 2)
+            return found;
+        // A button and the text inside it have the same name. Of those within each other, prefer what can be used, then the
+        // innermost. Two that are not within each other are two different things, even if only one says it can be used.
+        var parents = tree.Controls.ToDictionary(c => c.View.Id, c => c.View.Parent);
+        bool Within(Control inner, Control outer)
+        {
+            var at = parents.GetValueOrDefault(inner.View.Id);
+            while (at != 0 && at != outer.View.Id)
+                at = parents.GetValueOrDefault(at);
+            return at != 0;
+        }
+        var best = found.Where(c => !found.Any(o => Within(o, c) ? o.Usable || !c.Usable : Within(c, o) && o.Usable && !c.Usable)).ToList();
+        // The label beside a field or a box is no other choice.
+        return best.Where(c => c.Writable || c.View.Click == "toggle" || c.View.Role == "RadioButton").ToList() is [var field] &&
+            best.All(c => c == field || c is { Usable: false, View.Role: "Text" }) ? [field] : best;
+    }
+
+    private async Task<(Sample, Control)> Locate(Step step, Sample current, Observation original, Func<Task<Sample>> look, CancellationToken token)
+    {
+        if (step.Name == null)
+        {
+            var known = original.Controls.GetValueOrDefault(step.Command.Element) ?? throw Refusal.Changed();
+            var same = current.Tree.Controls.Where(c => c.Same == known.Same).Take(2).ToArray();
+            return same.Length == 1 ? (current, same[0]) : throw Refusal.Changed();
+        }
+        var until = Environment.TickCount64 + AppearMs;
+        while (true)
+        {
+            var found = Named(step, current.Tree);
+            if (found.Count == 1)
+                return (current, found[0]);
+            if (found.Count > 1)
+                throw Refusal.Ambiguous();
+            if (Environment.TickCount64 >= until || !desktop.Live)
+                throw Refusal.NotFound();
+            await desktop.Pause(150, token);
+            current = await look();
+        }
+    }
+
+    private async Task<Acted> Act(Command command, Saved<Observation> receipt, CancellationToken token)
     {
         var prior = receipt.Value;
         var grant = tickets.Read<Grant>(prior.Grant).Value;
@@ -494,7 +798,8 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
             if (command.Name == "move-random")
             {
                 new PointerGesture(desktop, plan, sample.Input, Validate, token).MoveRandom(random);
-                return new { ok = true, dispatched = command.Name, command.Segments, observeAgain = true };
+                sent = true;
+                return new Acted(command.Name, command.Segments);
             }
             // One point for the whole action, also when it has to set off again.
             plan = plan.Aim(sample.Tree, desktop.HitTest, random);
@@ -510,7 +815,7 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
                     gesture.Approach(random);
                     var hovered = await Look();
                     var current = Plan(hovered, Seen.Of(plan.Element ?? sample.Tree.Controls[0]).Is) with { From = plan.From };
-                    if (current.Element is { View.Bounds: var area } && area?.Contains(plan.From!.Value) != true)
+                    if (current.Element is { View.Bounds: var area } && area?.Contains(plan.From!.Value) != true || current.Covered(hovered.Tree))
                         throw Refusal.Changed();
                     if (pressesPicture)
                     {
@@ -519,7 +824,15 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
                             !Unchanged(hovered, plan.From) && !(before != null && StillThere(hovered, current, Seen.Of(before).Is)))
                             throw Refusal.Changed();
                     }
-                    gesture.Complete(current);
+                    before = hovered.Tree;
+                    try
+                    {
+                        gesture.Complete(current);
+                    }
+                    finally
+                    {
+                        sent |= gesture.Dispatched;
+                    }
                     break;
                 }
                 catch (Refusal refusal) when (refusal.Reason == "input_held" && !gesture.Dispatched && Environment.TickCount64 < patience)
@@ -538,6 +851,8 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
                 if (plan.From != null && !desktop.HitTest(plan))
                     throw Refusal.Obscured();
                 Validate(sample.Input, false);
+                before = sample.Tree;
+                sent = true;
             }
 
             // Typing changes the page and often the title, so between keys check only who receives them.
@@ -559,6 +874,6 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
             else
                 desktop.Perform(plan, Ready);
         }
-        return new { ok = true, dispatched = command.Name, observeAgain = true };
+        return new Acted(command.Name);
     }
 }

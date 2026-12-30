@@ -139,7 +139,7 @@ internal sealed class Client(StreamWriter input, StreamReader output)
         var windows = await Call("windows", task: task);
         var list = windows.GetProperty("windows");
         Require(list.GetArrayLength() == 1 && !list[0].TryGetProperty("title", out _), "Unapproved window content leaked.");
-        var call = await Start("authorize", new { window = list[0].GetProperty("id"), access = control ? "control" : "read" }, task);
+        var call = await Start("authorize", new { window = list[0].GetProperty("id"), access = control ? "control" : "read", then = "none" }, task);
         await Answer(await Prompt(control), Yes);
         return await Result(call);
     }

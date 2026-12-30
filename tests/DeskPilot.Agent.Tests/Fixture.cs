@@ -70,7 +70,8 @@ internal sealed class TestDesktop : IDesktop
     internal int Lists, Resolves, Inspections, Captures, Launches, NativePrompts;
     internal readonly List<string> Actions = [];
     internal Func<CancellationToken, Task>? DuringCapture;
-    internal Action? DuringInspection;
+    internal Action? DuringInspection, AfterAction;
+    internal bool Hidden;
     internal string Package = "Sample_1.0";
     internal readonly byte[] Png = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
@@ -96,7 +97,7 @@ internal sealed class TestDesktop : IDesktop
         Inspections++;
         DuringInspection?.Invoke();
         var edit = new Node(2, 1, "Edit", "示例", "demo", new Bounds(150, 150, 80, 36),
-            true, false, true, true, null, true, true, null, null);
+            true, Hidden, true, !Hidden, null, true, true, null, null);
         return new Tree([new Control(edit, "edit", "unchanged", null)], false);
     }
 
@@ -141,12 +142,15 @@ internal sealed class TestDesktop : IDesktop
 
     public bool Visible(Target target, Pixel point, bool inMenu = false) => true;
     public bool HitTest(ActionPlan plan) => true;
+    public bool Live => false;
+    public Task Pause(int milliseconds, CancellationToken token) => Task.CompletedTask;
     public bool HasFocus(ActionPlan plan) => true;
     public void Press(ActionPlan plan, Action revalidate, Action guard, Random random, CancellationToken token) => Perform(plan, revalidate);
     public void Perform(ActionPlan plan, Action revalidate)
     {
         revalidate();
         Actions.Add(plan.Command.Name);
+        AfterAction?.Invoke();
     }
 }
 

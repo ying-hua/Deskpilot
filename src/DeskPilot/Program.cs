@@ -25,6 +25,8 @@ internal sealed class Refusal(string code, string message, string? reason = null
     internal string Reason { get; } = reason ?? code;
     internal bool? Restored { get; init; }
     internal bool? Foreground { get; init; }
+    // How many actions had already been carried out.
+    internal int? Done { get; init; }
 
     internal static Refusal Changed() => new("changed", "The target, controls or focus changed. Observe again and verify the target before continuing.");
     // Shared control: the user may work at the same time. This refuses one action and never ends the grant.
@@ -42,8 +44,16 @@ internal sealed class Refusal(string code, string message, string? reason = null
         "The control indicator and Esc stop could not be verified. Control is unavailable. Stop.", "indicator_unavailable");
     internal static Refusal TaskStopped() => new("interrupted",
         "This task was stopped and cannot be reused. Do not retry unless the user asks again. Only the standalone CLI needs revoke to clear it.", "task_stopped");
+    internal static Refusal TargetChanged() => new("changed",
+        "The user or the page has changed this control since the observation. It was not touched. Look at after before deciding.", "target_changed");
+    internal static Refusal NeedsOwnCall() => new("stopped",
+        "This step may have an effect outside the window, or its control has no label. It was not sent. Check the result so far, get the user's confirmation where required, then send it as an action of its own.", "needs_own_call");
+    internal static Refusal NotFound() => new("not_found", "No visible control has exactly this name and role.");
+    internal static Refusal StillThere() => new("not_found", "The control did not go away in time.", "still_there");
+    internal static Refusal Ambiguous() => new("not_found", "Several visible controls have this name. Add the role, or use the element number.", "ambiguous");
     internal static Refusal IdentityChanged() => new("changed",
         "The approved window identity changed. Stop.", "window_identity_changed");
+    internal static Refusal Covered() => new("obscured", "Another control inside this one covers it. Use the element number of that control if it is the right one.", "covered_by_child");
     internal static Refusal Obscured() => new("obscured", "The hit target is obscured, outside the app or unverifiable.");
     internal static Refusal Protected(Protection reason)
     {
@@ -83,7 +93,8 @@ internal sealed class Refusal(string code, string message, string? reason = null
 
 internal sealed record Failure(bool Ok, string Error, string Reason, string Message,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Restored,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Foreground);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Foreground,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Done);
 
 internal static class Program
 {
@@ -139,7 +150,7 @@ internal static class Program
     internal static Failure Describe(Exception ex)
     {
         var failure = ToRefusal(ex);
-        return new(false, failure.Code, failure.Reason, failure.Message, failure.Restored, failure.Foreground);
+        return new(false, failure.Code, failure.Reason, failure.Message, failure.Restored, failure.Foreground, failure.Done);
     }
 
     internal static Refusal ToRefusal(Exception ex) => ex switch

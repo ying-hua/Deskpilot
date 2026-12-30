@@ -136,9 +136,16 @@ internal sealed class AgentServer(string stateRoot, TimeProvider clock, Func<IDe
                 executing = lease;
                 var result = await lease.RunAsync(command, consent, token);
                 token.ThrowIfCancellationRequested();
-                var response = DeskPilotTool.Success(result, lease.Directory);
+                var response = DeskPilotTool.Success(result, lease.Directory, command.Offscreen);
                 if (command.Name is "launch" or "revoke" || lease.ExpiresUtc == null)
                     await RemoveAsync(task);
+                else if (result["after"] is JsonObject after && after["error"] is { } error &&
+                    Controller.EndsControl(error.GetValue<string>(), after["reason"]!.GetValue<string>()))
+                {
+                    // The action went through, but what it opened may not be read. Control has ended.
+                    stopped.Add(task);
+                    await RemoveAsync(task);
+                }
                 return response;
             }
             catch (Exception ex)

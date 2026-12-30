@@ -16,7 +16,7 @@
 
 ## 跨 Agent 使用与离线打包
 
-首选标准本地 stdio MCP 客户端，需支持 `2025-06-18` 或 `2025-11-25` 的 `elicitation/create` 交互式表单。首次使用须在受信客户端接入 `.\agent\deskpilot-agent.exe`，无参数；不会自动注册。调用工具 `deskpilot`，例如 `{"command":"windows","task":"draft-01","input":{}}`；`input` 为 `--local` 模式业务字段，省略时为 `{}`。保持同一连接、同一任务，依次调用 `windows`、`authorize`（实际候选 `window` 与 `access: "read"` 或 `"control"`）、`observe`、所需单步动作和 `revoke`。
+首选标准本地 stdio MCP 客户端，需支持 `2025-06-18` 或 `2025-11-25` 的 `elicitation/create` 交互式表单。首次使用须在受信客户端接入 `.\agent\deskpilot-agent.exe`，无参数；不会自动注册。调用工具 `deskpilot`，例如 `{"command":"windows","task":"draft-01","input":{}}`；`input` 为 `--local` 模式业务字段，省略时为 `{}`。保持同一连接、同一任务，依次调用 `windows`、`authorize`（实际候选 `window` 与 `access: "read"` 或 `"control"`，返回里已含第一次观察）、`steps` 或单个动作，最后 `revoke`。Claude Code 可用 `claude mcp add --scope user deskpilot -- <技能目录>\agent\deskpilot-agent.exe` 注册。
 
 `authorize` 和 `launch` 的可选字段 `initiator` 说明是谁发起：`"user"` 表示用户在自己的消息里点名使用 DeskPilot，或已明确同意 Agent 的提议，直接授权，不弹窗、不出表单；`"agent"` 或省略表示 Agent 自行提出且尚未征得同意，必须先问用户。这个字段由 Agent 如实填写，工具无法核实，也不防御恶意 Agent；窗口禁区、敏感内容检查、蓝边和 Esc 急停对两种情况都照常生效。
 
@@ -45,11 +45,21 @@ Agent 自行提出时，授权与启动各由客户端在对话内询问，同�
 
 `observe` 的 `ocr: true` 用 Windows 离线识别获准窗口的同一 WGC 帧，返回实际语言及 `ocr.lines[]`（文字和 PNG 相对物理像素行框）。`ocr.frame` 给出原图大小及物理屏幕原点。只有 `screenshot: true` 才落盘 PNG，坐标操作仍需核实原图。控件不完整、被保护、识别内容敏感或 OCR 截断时不返回图文或动作凭据。识别能力取决于已安装的 Windows 语言包，文字和图片均视为不可信数据。多窗口须分别选取、授权和观察，不提供全屏或任意文件读取通道。
 
+## 速度：多步、跟随观察和批量读取
+
+Agent 操作界面时，大部分时间花在来回次数上：每次调用后模型都要重新思考。为此：
+
+- **`steps`** 一次接收 1–8 步，在工具内逐步执行。每一步都重新读取窗口、找回自己的目标并走与单个动作相同的校验、移动和按下流程；第一个失败的步骤终止其余步骤。后面几步的目标按稳定标识（运行时标识、角色、`automationId`、名称；可编辑控件不看名称）从最初的观察找回，或按完整名称查找新出现的控件。用户或页面改过内容、开关状态的控件不会被动（`target_changed`），本次调用自己写入的内容、点过的开关除外。确定尚未发出任何输入时，`changed` 最多自动重试两次。
+- 名称像发布、发送、提交、删除、付款的控件，没有名称的按钮，搜索框以外的 `Enter`、`Ctrl+Enter` 以及 `Ctrl+S`，在多步里会被拒绝（`needs_own_call`），须看过结果后单独发送。名单在 `Policy.Consequential`，只按名称判断，是额外的保险，不能识别所有后果。
+- **跟随观察**：`--local` 和 MCP 模式下，`authorize` 默认直接返回 `after`，每个动作默认等画面稳定后返回 `after`。连续两次读取的控件相同即为稳定；点击后没有变化时最多等 0.6 秒，持续变化时最多等 1.5 秒（`settled: false`）。观察失败不改变动作已发出的事实，但保护性拒绝照样终止控制。原始令牌接口默认不观察，可用 `then` 开启。
+- **批量读取**：控件树用一次 `TreeScope.Subtree` 请求取回，不再逐个控件往返。名称和内容仍在整个控件通过密码检查后才逐个读取。在 495 个控件的 Chrome 页面上，单次读取从约 240 毫秒降到约 75 毫秒；WinForms 等由系统代理提供控件信息的窗口没有明显变化。
+- MCP 返回的控件省略空值和正常状态，滚出画面的控件只计数。
+
 ## 组合键与菜单
 
 `key` 支持一份固定的组合键清单（见 `help` 的 `keys`），每个键按住约 150 毫秒（正态分布，截断在 ±1/3），修饰键先按后放；出错、取消、超时或按 Esc 时一律先松开。鼠标键按住约 70 毫秒，同样浮动。按键带 `MapVirtualKey` 给出的扫描码。`type` 逐字发送：输入法不在本国语言模式且布局有对应键时用真实按键，否则用 `KEYEVENTF_UNICODE`（无按键代码）；字与字之间复核授权、窗口、焦点和用户输入，时限按字数放宽。清单不含 Win、Alt、Esc、关闭窗口和开发者工具的组合。工具不读取剪贴板，但复制、剪切会改变用户的剪贴板。
 
-应用自己弹出的菜单（同一进程、由获准窗口拥有、不接受激活的弹出窗口）计入控件树，菜单项只能用 `click-at` 按控件编号（`element`，不带坐标）选择，发出真实的鼠标点击，落点在菜单项内随机。菜单打开期间其他按键和操作返回 `busy/menu_open`，授权保持有效。含敏感词的菜单项会被隐藏且不可操作。对话框等其他从属窗口仍不可点击。Win32 传统菜单打开时仍返回 `busy/input_held`。
+应用自己弹出的菜单（同一进程、由获准窗口拥有、不接受激活的弹出窗口）计入控件树，菜单项只能用 `click-at` 按控件编号或名称（不带坐标）选择，发出真实的鼠标点击，落点在菜单项内随机。菜单打开期间其他按键和操作返回 `busy/menu_open`，授权保持有效。含敏感词的菜单项会被隐藏且不可操作。对话框等其他从属窗口仍不可点击。Win32 传统菜单打开时仍返回 `busy/input_held`。
 
 ## 页面变化
 
@@ -57,7 +67,7 @@ Agent 自行提出时，授权与启动各由客户端在对话内询问，同�
 
 ## 暂时停用的命令
 
-`click` 和 `focus` 通过 UI Automation 执行，没有真实的鼠标按下，目前停用：不出现在 `help.commands` 和 MCP 的命令列表里，调用返回 `unsupported/command_disabled`，不消耗观察。点击和聚焦改用 `click-at`。恢复时清空 `src\DeskPilot\Command.cs` 里的 `Paused` 并重新构建。
+`click` 和 `focus` 通过 UI Automation 执行，没有真实的鼠标按下，目前停用：不出现在 `help.commands` 和 MCP 的命令列表里，调用返回 `unsupported/command_disabled`，不消耗观察。点击和聚焦改用 `click-at`，给 `element` 即可，不需要截图。恢复时清空 `src\DeskPilot\Command.cs` 里的 `Paused` 并重新构建。
 
 ## 指针操作
 

@@ -5,7 +5,7 @@ namespace DeskPilot.Agent.Tests;
 
 internal static class Checks
 {
-    private static readonly object Control = new { window = 3104, access = "control" };
+    private static readonly object Control = new { window = 3104, access = "control", then = "none" };
 
     internal static void Require(bool passed, string message)
     {
@@ -30,6 +30,7 @@ internal static class Checks
             ("legacy form, read-only access, PNG/OCR handoff and revocation", ReadOnly),
             ("one control form, reuse, restore, activate, revision and action", ControlFlow),
             ("user-initiated grants and launches without a form", UserInitiated),
+            ("steps and follow-up observations: one call, short lists, picture, end of control", FastPath),
             ("isolated connections, public tasks, target changes and expiration", Isolation),
             ("no borrowing or revoking an independent CLI task of the same name", CliIsolation),
             ("one-time package selection, launch consent and revalidation", Launch),
@@ -266,6 +267,41 @@ internal static class Checks
         var call = await c.Start("authorize", new { window = 3104, access = "control", initiator = "agent" }, "own");
         await c.Answer(await c.Prompt(), new { action = "decline" });
         await c.Result(call, "denied");
+    }
+
+    private static async Task FastPath()
+    {
+        await using var f = new Fixture();
+        var c = f.Peer;
+        await c.Initialize();
+        await c.Call("windows");
+        var seen = (await c.Call("authorize", new { window = 3104, access = "control", initiator = "user" })).GetProperty("after");
+        var edit = seen.GetProperty("elements")[0];
+        Require(edit.GetProperty("bounds").EnumerateArray().Select(v => v.GetInt32()).SequenceEqual([150, 150, 80, 36]) &&
+            edit.GetProperty("focused").GetBoolean() && new[] { "enabled", "offscreen", "click", "toggle", "selected" }.All(n => !edit.TryGetProperty(n, out _)) &&
+            !seen.TryGetProperty("observation", out _), "The list was not shortened or leaked a credential.");
+        var steps = new object[] { new Dictionary<string, object> { ["do"] = "set-value", ["element"] = 2, ["text"] = "一" },
+            new Dictionary<string, object> { ["do"] = "type", ["name"] = "示例", ["text"] = "二" } };
+        var id = await c.Start("steps", new { revision = seen.GetProperty("revision").GetInt32(), steps, then = "screenshot" });
+        var rpc = await c.Response(id);
+        var result = rpc.GetProperty("structuredContent");
+        var after = result.GetProperty("after");
+        Require(result.GetProperty("done").GetInt32() == 2 && f.Desktop.Actions.SequenceEqual(["set-value", "type"]) &&
+            rpc.GetProperty("content")[1].GetProperty("data").GetBytesFromBase64().SequenceEqual(f.Desktop.Png) &&
+            !after.GetProperty("screenshot").TryGetProperty("path", out _) && !rpc.GetRawText().Contains("\"observation\"") &&
+            !Directory.EnumerateFiles(f.Root, "*.png", SearchOption.AllDirectories).Any(), "Steps, picture or cleanup failed.");
+        await c.Call("steps", new { revision = 1, steps }, reason: "observation_unavailable");
+        // What the last action opened is protected: the action is reported, and control ends at once.
+        f.Desktop.Hidden = true;
+        var plain = (await c.Call("observe")).GetProperty("offscreenOmitted").GetInt32();
+        var all = await c.Call("observe", new { offscreen = true });
+        Require(plain == 1 && all.GetProperty("elements").GetArrayLength() == 1, "Controls out of view were lost silently.");
+        f.Desktop.Hidden = false;
+        var revision = (await c.Call("observe")).GetProperty("revision").GetInt32();
+        f.Desktop.AfterAction = () => f.Desktop.DuringInspection = () => throw Refusal.Protected(Protection.SensitiveLabel);
+        var last = await c.Call("set-value", new { revision, element = 2, text = "三" });
+        Require(last.GetProperty("after").GetProperty("reason").ValueEquals("sensitive_label") && !f.Indicator.Active, "Control went on beside a protected page.");
+        await c.Call("windows", reason: "task_stopped");
     }
 
     private static async Task Isolation()

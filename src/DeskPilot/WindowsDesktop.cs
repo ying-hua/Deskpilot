@@ -107,6 +107,8 @@ internal sealed class WindowsDesktop(IPointer pointer) : IDesktop
         new KeyGesture(Pointer, strokes, random, token).Run(revalidate, guard);
     }
 
+    public bool Live => true;
+    public Task Pause(int milliseconds, CancellationToken token) => Task.Delay(milliseconds, token);
     public bool HasFocus(ActionPlan plan) => UiaTree.HasFocus(plan.Element);
 
     private static readonly string[] Families =
