@@ -45,10 +45,30 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
         }
         catch (Exception ex) when (EndsControl(Program.ToRefusal(ex)))
         {
-            if ((activeGrant ?? relay?.ActiveKey) is { } key)
-                tickets.StopGrant(key);
-            throw;
+            if ((activeGrant ?? relay?.ActiveKey) is not { } key)
+                throw;
+            var refusal = Cause(ex, key);
+            tickets.StopGrant(key);
+            if (refusal.Reason == Program.ToRefusal(ex).Reason)
+                throw;
+            throw refusal;
         }
+    }
+
+    // A window that goes away makes all kinds of calls fail. The indicator knows whether that was the reason, or Esc.
+    private Refusal Cause(Exception ex, string key)
+    {
+        var refusal = Program.ToRefusal(ex);
+        if (refusal.Code is "unavailable" or "protected" || refusal.Reason == "window_identity_changed")
+            try
+            {
+                tickets.Read<Grant>(key);
+            }
+            catch (Refusal cause) when (cause.Reason is "window_closed" or "control_stopped")
+            {
+                return new Refusal(cause.Code, cause.Message, cause.Reason) { Done = refusal.Done, Restored = refusal.Restored };
+            }
+        return refusal;
     }
 
     private static bool EndsControl(Refusal failure) => EndsControl(failure.Code, failure.Reason);
@@ -56,7 +76,7 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
     internal static bool EndsControl(string code, string reason) =>
         reason == "window_identity_changed" ||
         (reason != "task_stopped" && code is "interrupted" or "protected" or "denied"
-            or "input_incomplete" or "unavailable" or "internal_error");
+            or "input_incomplete" or "unavailable" or "internal_error" or "closed");
 
     private string? Expose(Issued? issued, int revision = 0)
     {
@@ -151,7 +171,7 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
             }
             var grant = new Grant(window.Target, command.Control, LocalBinding: relay?.Binding, IndicatorId: indicatorId,
                 // Not from one again, so that a number left over from an earlier authorization does not fit this one.
-                Revision: Random.Shared.Next(1, 100) * 100);
+                Revision: Random.Shared.Next(1, 100) * 100, UserInitiated: command.UserInitiated);
             tickets.RequireActive(grant);
             token.ThrowIfCancellationRequested();
             issued = tickets.Issue(grant, TicketStore.GrantSeconds, expires);
@@ -223,6 +243,23 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
             throw Refusal.Busy("input_held");
         if (expected != null && current with { Busy = expected.Busy } != expected)
             throw Refusal.Changed();
+    }
+
+    private const int StillMs = 1000, StillWaitMs = 12000;
+
+    // Wait for a pause in the user's own typing and mouse movements.
+    private async Task UntilStill(Grant grant, bool restored, CancellationToken token)
+    {
+        for (var waited = 0; ; waited += 100)
+        {
+            tickets.RequireActive(grant);
+            if (desktop.IdleMs >= StillMs)
+                return;
+            if (waited >= StillWaitMs)
+                throw new Refusal("activation_denied", "The user is typing or moving the mouse in another window, so this one was not brought forward. " +
+                    "Control is still active. Observe again a little later and activate again.", "user_active") { Restored = restored, Foreground = false };
+            await desktop.Pause(100, token);
+        }
     }
 
     // Give way until the user lets go of buttons and modifiers. A moving mouse does not hold anything up.
@@ -407,7 +444,8 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
             token.ThrowIfCancellationRequested();
         }
 
-        void VerifyTransition(WindowInfo expected)
+        // moved: the user was given time and may have gone to another window meanwhile.
+        void VerifyTransition(WindowInfo expected, bool moved = false)
         {
             token.ThrowIfCancellationRequested();
             var live = Resolve(id);
@@ -417,7 +455,7 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
                 throw Refusal.Changed();
             var current = desktop.State(live.Target) with { Busy = false };
             // Only the explicitly requested window may have become foreground.
-            if (current.Foreground != id && current != input)
+            if (!moved && current.Foreground != id && current != input)
                 throw Refusal.Changed();
             window = live;
             input = current;
@@ -451,7 +489,15 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
                     throw Refusal.Protected(Protection.IncompleteTree);
                 Validate();
             }
-            var accepted = await desktop.RequestForeground(window.Info, token);
+            if (grant.UserInitiated)
+            {
+                // What the user is typing elsewhere must not end up in this window.
+                await UntilStill(grant, restored, token);
+                VerifyTransition(window.Info, moved: true);
+                if (input.Foreground == id)
+                    return new Acted(name, Restored: restored, Foreground: true);
+            }
+            var accepted = await desktop.RequestForeground(window.Info, grant.UserInitiated, token);
             VerifyTransition(window.Info);
             if (!accepted || input.Foreground != id)
                 throw new Refusal("activation_denied", restored
@@ -494,7 +540,7 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
         {
             var rest = new Rest();
             var after = await After(key, then, rest, token);
-            return acted with { After = after, Reacted = rest.Reacted, Settled = rest.Settled, ObserveAgain = after is Failure ? true : null };
+            return acted with { After = after, Reacted = rest.Reacted, Settled = rest.Settled, ObserveAgain = after is Failure { Error: not "closed" } ? true : null };
         }
         catch (Exception ex) when (Program.ToRefusal(ex) is var refusal)
         {
@@ -527,7 +573,7 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
                     await desktop.Pause(100, token);
                 }
         }
-        catch (Exception ex) when (Program.ToRefusal(ex) is { Code: not ("interrupted" or "invalid_ticket" or "internal_error") } refusal)
+        catch (Exception ex) when (Cause(ex, key) is { Code: not ("interrupted" or "invalid_ticket" or "internal_error") } refusal)
         {
             // The action itself went through, so this does not make it a failure. It ends control all the same.
             if (EndsControl(refusal))
@@ -663,7 +709,7 @@ internal sealed class Controller(TicketStore tickets, IDesktop desktop, TicketSt
                     expected[left.Same] = Seen.Of(left) with { Content = Policy.Edits(step.Command) ? left.ContentHash : expected[left.Same].Content };
                 Meet(rest.First);
             }
-            catch (Exception ex) when (Program.ToRefusal(ex) is var refusal)
+            catch (Exception ex) when (Cause(ex, key) is var refusal)
             {
                 // Something was sent although the step did not finish: count it as neither done nor untouched.
                 if (EndsControl(refusal) || refusal.Code is "interrupted" or "invalid_ticket")

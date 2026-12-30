@@ -10,7 +10,8 @@ internal sealed record IndicatorRequest(string Id, long Window, int TargetPid, l
         && DeadlineMilliseconds > milliseconds && DeadlineMilliseconds - milliseconds <= MaximumLifetime.TotalMilliseconds;
 }
 
-internal enum IndicatorSignal { Stop, Probe, Reply }
+// Closed: control ended because the window went away, not because someone pressed Esc.
+internal enum IndicatorSignal { Stop, Probe, Reply, Closed }
 
 internal static class IndicatorProtocol
 {

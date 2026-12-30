@@ -37,18 +37,35 @@ internal sealed class WindowsDesktop(IPointer pointer) : IDesktop
     public Task<OcrPage> ReadText(Frame frame, CancellationToken token) => Desktop.ReadTextAsync(frame, token);
     public Task<WindowInfo> Restore(WindowInfo window, CancellationToken token) => Desktop.RestoreAsync(window, token);
 
-    public async Task<bool> RequestForeground(WindowInfo window, CancellationToken token)
+    public async Task<bool> RequestForeground(WindowInfo window, bool insist, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var hwnd = (nint)window.Id;
         if (!SetForegroundWindow(hwnd))
-            return false;
-        // Wait for the single request to take effect; never repeat it or synthesize input.
+        {
+            if (!insist)
+                return false;
+            // Windows grants it only to the program that had the last input. An empty mouse event, which neither
+            // moves the cursor nor presses anything, is enough for that.
+            Pointer.Send(NativeInput.Pointer(0));
+            if (!SetForegroundWindow(hwnd))
+                return false;
+        }
+        // Wait for the request to take effect.
         for (var i = 0; i < 30 && GetForegroundWindow() != hwnd; i++)
             await Task.Delay(25, token);
         // Keyboard focus settles a moment after the window comes forward.
         await Task.Delay(120, token);
         return GetForegroundWindow() == hwnd;
+    }
+
+    public long IdleMs
+    {
+        get
+        {
+            var last = new LastInput { Size = Marshal.SizeOf<LastInput>() };
+            return GetLastInputInfo(ref last) ? unchecked((uint)Environment.TickCount - last.Time) : 0;
+        }
     }
 
     private static readonly int[] HeldKeys = [2, 4, 5, 6, 0x10, 0x11, 0x12, 0x1B, 0x5B, 0x5C];
@@ -154,6 +171,13 @@ internal sealed class WindowsDesktop(IPointer pointer) : IDesktop
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct LastInput
+    {
+        internal int Size;
+        internal uint Time;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct GuiInfo
     {
         internal int Size, Flags;
@@ -167,6 +191,8 @@ internal sealed class WindowsDesktop(IPointer pointer) : IDesktop
     private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(nint hwnd);
+    [DllImport("user32.dll")]
+    private static extern bool GetLastInputInfo(ref LastInput info);
     [DllImport("user32.dll")]
     private static extern bool GetGUIThreadInfo(uint threadId, ref GuiInfo info);
     [DllImport("user32.dll")]

@@ -43,6 +43,8 @@ internal sealed class FakeIndicator(string root, TimeProvider clock) : IControlI
         return File.Exists(PathOf(id)) && clock.GetUtcNow().UtcTicks < BitConverter.ToInt64(File.ReadAllBytes(PathOf(id)));
     }
 
+    internal bool Closed;
+    public bool TargetClosed(string id) => Closed;
     internal void Escape() => File.Delete(PathOf(LastId!));
 
     public void Stop(string id)

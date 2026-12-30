@@ -54,7 +54,8 @@ internal static class Program
 
                 IndicatorHealth Observe() => new(SessionGuard.TargetAvailable(request, target),
                     SessionGuard.Alive(caller), SessionGuard.OnInputDesktop(),
-                    windows.TrueForAll(window => window.VisibleAndIntact()), registered);
+                    windows.TrueForAll(window => window.VisibleAndIntact()), registered,
+                    SessionGuard.TargetClosed(request, target));
                 void Dispatch() => DispatchPending(lifetime);
 
                 foreach (var window in windows) window.Show();

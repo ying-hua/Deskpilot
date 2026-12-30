@@ -302,6 +302,14 @@ internal static class Checks
         var last = await c.Call("set-value", new { revision, element = 2, text = "三" });
         Require(last.GetProperty("after").GetProperty("reason").ValueEquals("sensitive_label") && !f.Indicator.Active, "Control went on beside a protected page.");
         await c.Call("windows", reason: "task_stopped");
+        // A window that closed is no interruption: the same task may choose another one.
+        f.Desktop.DuringInspection = f.Desktop.AfterAction = null;
+        await c.Call("windows", task: "dialog");
+        var dialog = (await c.Call("authorize", new { window = 3104, access = "control", initiator = "user" }, task: "dialog")).GetProperty("after");
+        f.Desktop.AfterAction = () => { f.Indicator.Closed = true; f.Indicator.Escape(); };
+        var done = await c.Call("set-value", new { revision = dialog.GetProperty("revision").GetInt32(), element = 2, text = "四" }, task: "dialog");
+        Require(done.GetProperty("after").GetProperty("reason").ValueEquals("window_closed"), "The closed window was not reported.");
+        Require(!(await c.Call("windows", task: "dialog")).GetProperty("authorized").GetBoolean(), "The task could not go on.");
     }
 
     private static async Task Isolation()

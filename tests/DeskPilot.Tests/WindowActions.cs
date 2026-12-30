@@ -123,6 +123,66 @@ internal static partial class Checks
         Require(shared.Desktop.Operations.SequenceEqual(["restore", "foreground"]), "User input blocked activation or repeated it.");
     }
 
+    private static void UserActivation()
+    {
+        (int Revision, FakeDesktop Desktop) Behind(Fixture f, bool minimized = false)
+        {
+            f.Run("windows", slot: LocalSlot);
+            if (minimized)
+                Minimize(f.Desktop);
+            else
+                f.Desktop.Input = f.Desktop.Input with { Foreground = 567, Focus = 0 };
+            var granted = f.Run("authorize", new { window = f.Desktop.Window.Id, access = "control", initiator = "user" }, LocalSlot);
+            return (granted.GetProperty("after").GetProperty("revision").GetInt32(), f.Desktop);
+        }
+        foreach (var minimized in new[] { false, true })
+        {
+            // The user is still typing, and changes windows, while the tool waits.
+            using var f = new Fixture();
+            var (revision, d) = Behind(f, minimized);
+            var looks = 0;
+            d.Idle = () =>
+            {
+                if (++looks == 3)
+                    d.Input = d.Input with { Foreground = 888 };
+                Require(!d.Operations.Contains("insist"), "Took the foreground while the user was typing.");
+                return looks < 6 ? 200 : 1200;
+            };
+            var result = f.Run("activate", new { revision }, LocalSlot);
+            Require(looks == 6 && d.Operations.SequenceEqual(minimized ? ["restore", "insist"] : ["insist"]) &&
+                result.GetProperty("foreground").GetBoolean() && result.GetProperty("after").GetProperty("foreground").GetBoolean(), "Did not wait or did not activate.");
+        }
+        using (var f = new Fixture())
+        {
+            var (revision, d) = Behind(f);
+            d.Idle = () => 0;
+            ExpectFailure("activation_denied", "user_active", () => f.Run("activate", new { revision }, LocalSlot));
+            Require(d.Operations.Count == 0, "Interrupted a user who never paused.");
+            f.Run("observe", slot: LocalSlot);
+        }
+        using (var f = new Fixture())
+        {
+            var (revision, d) = Behind(f);
+            d.Idle = () =>
+            {
+                d.Input = d.Input with { Foreground = d.Window.Id, Focus = 39 };
+                return 1200;
+            };
+            Require(f.Run("activate", new { revision }, LocalSlot).GetProperty("foreground").GetBoolean() && d.Operations.Count == 0, "The user had already brought it forward.");
+        }
+        using (var f = new Fixture())
+        {
+            var (revision, d) = Behind(f);
+            d.Idle = () =>
+            {
+                f.Indicator.Escape();
+                return 0;
+            };
+            ExpectFailure("interrupted", "control_stopped", () => f.Run("activate", new { revision }, LocalSlot));
+            Require(d.Operations.Count == 0, "Activated after Esc.");
+        }
+    }
+
     private static void Ocr()
     {
         using var f = new Fixture();

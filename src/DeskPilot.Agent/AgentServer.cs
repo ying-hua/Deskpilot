@@ -142,8 +142,9 @@ internal sealed class AgentServer(string stateRoot, TimeProvider clock, Func<IDe
                 else if (result["after"] is JsonObject after && after["error"] is { } error &&
                     Controller.EndsControl(error.GetValue<string>(), after["reason"]!.GetValue<string>()))
                 {
-                    // The action went through, but what it opened may not be read. Control has ended.
-                    stopped.Add(task);
+                    // The action went through, but what it opened may not be read, or it closed the window. Control has ended.
+                    if (error.GetValue<string>() != "closed")
+                        stopped.Add(task);
                     await RemoveAsync(task);
                 }
                 return response;
@@ -158,7 +159,7 @@ internal sealed class AgentServer(string stateRoot, TimeProvider clock, Func<IDe
                     stopped.Add(task);
                     await RemoveAsync(task);
                 }
-                else if (!lease.Granted || failure.Reason == "grant_unavailable")
+                else if (!lease.Granted || failure.Reason is "grant_unavailable" or "window_closed")
                     await RemoveAsync(task);
                 throw;
             }

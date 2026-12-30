@@ -58,6 +58,8 @@ internal sealed class TestIndicator(TestClock clock) : IControlIndicator
 
     public bool IsActive(string id) => running.TryGetValue(id, out var until) && clock.GetUtcNow() < until;
     public void Stop(string id) { running.TryRemove(id, out _); Stops++; }
+    internal bool Closed;
+    public bool TargetClosed(string id) => Closed;
     internal void Escape() => running.TryRemove(Last!, out _);
 }
 
@@ -119,7 +121,8 @@ internal sealed class TestDesktop : IDesktop
         return Task.FromResult(Window);
     }
 
-    public Task<bool> RequestForeground(WindowInfo window, CancellationToken token)
+    public long IdleMs => 5000;
+    public Task<bool> RequestForeground(WindowInfo window, bool insist, CancellationToken token)
     {
         Actions.Add("activate");
         Input = Input with { Foreground = window.Id, Focus = 39 };

@@ -3,7 +3,7 @@ using DeskPilot.Windowing;
 namespace DeskPilot.Indicator;
 
 internal readonly record struct IndicatorHealth(bool TargetAlive, bool CallerAlive, bool DesktopActive,
-    bool BorderVisible, bool EscapeRegistered);
+    bool BorderVisible, bool EscapeRegistered, bool TargetClosed = false);
 
 internal sealed class IndicatorLifetime : IDisposable
 {
@@ -11,6 +11,7 @@ internal sealed class IndicatorLifetime : IDisposable
     private readonly EventWaitHandle stop;
     private EventWaitHandle? probe;
     private EventWaitHandle? reply;
+    private EventWaitHandle? closed;
     private bool handedOff;
 
     internal IndicatorLifetime(IndicatorRequest request)
@@ -33,6 +34,7 @@ internal sealed class IndicatorLifetime : IDisposable
         if (!Check(health)) return false;
         probe = IndicatorProtocol.Create(request.Id, IndicatorSignal.Probe);
         reply = IndicatorProtocol.Create(request.Id, IndicatorSignal.Reply);
+        closed = IndicatorProtocol.Create(request.Id, IndicatorSignal.Closed);
         return !Stopped;
     }
 
@@ -43,7 +45,8 @@ internal sealed class IndicatorLifetime : IDisposable
         dispatch();
         if (reply == null || Stopped) return false;
         var health = observe();
-        if (answerProbe) dispatch();
+        // Esc pressed in the same moment counts as Esc.
+        if (answerProbe || health.TargetClosed) dispatch();
         if (!Check(health)) return false;
         if (answerProbe)
         {
@@ -60,6 +63,7 @@ internal sealed class IndicatorLifetime : IDisposable
             && (health.CallerAlive || (!request.BindToCaller && handedOff))
             && request.InTime(DateTime.UtcNow.Ticks, Environment.TickCount64))
             return true;
+        if (!Stopped && health.TargetClosed) closed?.Set();
         Revoke();
         return false;
     }
@@ -68,6 +72,7 @@ internal sealed class IndicatorLifetime : IDisposable
     {
         Revoke();
         reply?.Dispose();
+        closed?.Dispose();
         probe?.Dispose();
         stop.Dispose();
     }

@@ -45,7 +45,7 @@ internal sealed record Command(string Name, string Token = "", long Window = 0, 
     // Typing holds every key for a moment, so a long text needs more time.
     internal TimeSpan Limit => TimeSpan.FromSeconds(Name switch
     {
-        "authorize" or "launch" => 120, "type" => 25 + 0.35 * Text.Length,
+        "authorize" or "launch" => 120, "activate" => 40, "type" => 25 + 0.35 * Text.Length,
         "steps" => 25 + Steps!.Sum(s => s.Command.Name == "wait" ? s.WaitMs / 1000.0 : 8 + (s.Command.Name == "type" ? 0.35 * s.Command.Text.Length : 0)),
         _ => 25
     });
@@ -68,7 +68,7 @@ internal sealed record Command(string Name, string Token = "", long Window = 0, 
             "Only the target of an action must be unchanged. Other parts of the page may change without a refusal, so rely on the next observation. " +
             "User activity never ends control. Esc does, as do revoke, expiry and protective refusals. Old grants and observations cannot resume. Read-only sessions have no border.",
         placement = "For a minimized window, observe without screenshot or OCR. With control, when the task needs the window, " +
-            "restore only restores; activate restores if necessary and asks Windows for foreground once. Check restored and foreground separately. Observe again before input.",
+            "restore only restores; activate restores if necessary and asks Windows for foreground once; for a user's own request it first waits until the user stops typing and moving the mouse. Check restored and foreground separately. Observe again before input.",
         steps = "steps sends several actions at once and is much faster than one call each. Every step looks at the window again and checks its own target just before acting; " +
             "the first step that fails stops the rest. element is a number from the observation, also in later steps. name (exact, with role if ambiguous) finds a control that only appears on the way, " +
             "such as an item of a list opened by the previous step. A control the user or the page has changed meanwhile is refused. Result: done, total, stopped {step, error, reason, message} if it ended early, and after. " +
@@ -81,7 +81,7 @@ internal sealed record Command(string Name, string Token = "", long Window = 0, 
         commands = Fields.Where(f => !Paused.Contains(f.Key)).ToDictionary(),
         paused = Paused,
         keys = NativeInput.Keys.Keys,
-        typing = "Each key is held for about 150 ms and a mouse button for about 70 ms, both varied. type takes roughly 0.2-0.25 s per character: " +
+        typing = "Each key is held for about 150 ms and a mouse button for about 100 ms, both varied. type takes roughly 0.2-0.25 s per character: " +
             "prefer set-value for long text. changed/partly_typed: some characters arrived; observe and check before continuing. " +
             "Keys carry scan codes. type uses real keys where the layout has them; Chinese text, emoji and all text while an input method is in native mode are Unicode input without a key code.",
         clicking = "click and focus are turned off for now. click-at with element presses the real mouse button at a random point inside the control and needs no screenshot; that also gives an input field the focus. " +

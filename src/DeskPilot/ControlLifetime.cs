@@ -9,6 +9,7 @@ internal sealed class WindowsControlIndicator : IControlIndicator
         ControlIndicator.StartAsync(target, expiresUtc, bindToCaller, token);
 
     public bool IsActive(string id) => ControlIndicator.IsActive(id);
+    public bool TargetClosed(string id) => ControlIndicator.TargetClosed(id);
     public void Stop(string id) => ControlIndicator.Stop(id);
 }
 
@@ -52,7 +53,7 @@ internal sealed partial class TicketStore
         try
         {
             if (!Indicator.IsActive(grant.IndicatorId))
-                throw Refusal.ControlStopped();
+                throw Indicator.TargetClosed(grant.IndicatorId) ? Refusal.WindowClosed() : Refusal.ControlStopped();
         }
         catch (Exception ex) when (IndicatorFailure(ex))
         {
