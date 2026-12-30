@@ -35,7 +35,8 @@ internal static class DeskPilotTool
             key element,key (combinations such as Ctrl+C, Ctrl+V); restore/activate nothing; move-random segments?. scroll adds ticks.
             Only for something that is not a listed control: screenshot, then click-at/move-at/scroll/drag with its local x,y (drag adds toX,toY).
             then: controls (default), screenshot or none. Prefer controls; take a screenshot only if the layout matters.
-            type takes about 0.25 s per character, at most 256 per step; split longer text. It inserts at the caret: to replace, send Ctrl+A first.
+            type takes about 0.25 s per character, at most 256 per step. For longer or multi-line text, put it on the clipboard yourself right before,
+            then key Ctrl+V, and tell the user their clipboard was replaced. Both insert at the caret: to replace, send Ctrl+A first.
             elements: bounds is [x,y,width,height] on the screen; false, empty and usual values are left out, so enabled appears only when false.
             offscreenOmitted counts controls scrolled out of view (observe {offscreen:true} lists them); scroll to use them.
             initiator says whose idea this is: "user" only if the user asked for DeskPilot, or agreed to
