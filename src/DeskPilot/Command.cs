@@ -18,7 +18,7 @@ internal sealed record Command(string Name, string Token = "", long Window = 0, 
         ["authorize"] = "ticket, window (integer), access (read|control), initiator? (user|agent, default agent), then?",
         ["observe"] = "grant, screenshot? (boolean), ocr? (boolean, local text and PNG-relative line boxes), offscreen? (boolean, MCP only: also list controls scrolled out of view)",
         ["revoke"] = "grant",
-        ["steps"] = "observation, steps: 1 to 8 of {do, element | name, role?} in order, then?. do is click-at, secondary, move, set-value (text), type (text), key (key), scroll (ticks) or wait (name, gone?, ms? | ms)",
+        ["steps"] = "observation, steps: 1 to 8 of {do, element | name, role?} in order, then?. do is click-at, secondary, move, type (text), key (key), scroll (ticks) or wait (name, gone?, ms? | ms)",
         ["restore"] = "observation, then?",
         ["activate"] = "observation, then?",
         ["move"] = "observation, element, then?",
@@ -37,10 +37,11 @@ internal sealed record Command(string Name, string Token = "", long Window = 0, 
         ["launch"] = "ticket, app, initiator? (user|agent, default agent)"
     };
 
-    // Turned off for now: both act through UI Automation, without a real mouse press. Empty this list to bring them back.
-    internal static readonly string[] Paused = ["click", "focus"];
+    // Turned off for now: these act through UI Automation, without real mouse or keyboard input. Empty this list to bring them back.
+    internal static readonly string[] Paused = ["click", "focus", "set-value"];
     // Tests only. The implementation stays covered while the commands are off.
     internal static bool AllowPaused { get; set; }
+    internal static bool IsPaused(string name) => !AllowPaused && Paused.Contains(name);
 
     // Typing holds every key for a moment, so a long text needs more time.
     internal TimeSpan Limit => TimeSpan.FromSeconds(Name switch
@@ -82,7 +83,8 @@ internal sealed record Command(string Name, string Token = "", long Window = 0, 
         paused = Paused,
         keys = NativeInput.Keys.Keys,
         typing = "Each key is held for about 150 ms and a mouse button for about 100 ms, both varied. type takes roughly 0.2-0.25 s per character: " +
-            "prefer set-value for long text. changed/partly_typed: some characters arrived; observe and check before continuing. " +
+            "split text over 256 UTF-16 units into several type steps. It inserts at the caret: to replace a field's content, send Ctrl+A first. " +
+            "set-value is turned off for now. changed/partly_typed: some characters arrived; observe and check before continuing. " +
             "Keys carry scan codes. type uses real keys where the layout has them; Chinese text, emoji and all text while an input method is in native mode are Unicode input without a key code.",
         clicking = "click and focus are turned off for now. click-at with element presses the real mouse button at a random point inside the control and needs no screenshot; that also gives an input field the focus. " +
             "Use x, y only for what is not listed as a control, with a screenshot. PNG coordinates are the element's bounds minus screenshot.x and screenshot.y. Vary the point instead of always using the centre.",
@@ -155,7 +157,7 @@ internal sealed record Command(string Name, string Token = "", long Window = 0, 
 
     internal static Command Parse(string name, ReadOnlyMemory<byte> utf8, bool local = false)
     {
-        if (!AllowPaused && Paused.Contains(name))
+        if (IsPaused(name))
             throw Refusal.CommandPaused();
         try
         {

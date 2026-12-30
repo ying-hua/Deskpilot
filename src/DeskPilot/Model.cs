@@ -136,7 +136,7 @@ internal sealed record Tree(IReadOnlyList<Control> Controls, bool Truncated)
                 node.Focusable || node.Focused || node.CanType || node.CanSetValue;
             kept[node.Id] = useful ? node.Id : parent;
             if (useful)
-                yield return node with { Parent = parent };
+                yield return node with { Parent = parent, CanSetValue = node.CanSetValue && !Command.IsPaused("set-value") };
         }
     }
 

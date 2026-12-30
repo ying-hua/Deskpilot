@@ -37,7 +37,7 @@ internal sealed class Refusal(string code, string message, string? reason = null
     internal static Refusal MenuOpen() => new("busy",
         "A menu is open. Control is still active. Observe again, then click-at one of its items by element, or click-at x, y elsewhere in the window to close it.", "menu_open");
     internal static Refusal CommandPaused() => new("unsupported",
-        "click and focus are turned off for now. Nothing was sent and the observation was not used. Observe with screenshot, then use click-at inside the control.", "command_disabled");
+        "click, focus and set-value are turned off for now. Nothing was sent and the observation was not used. Use click-at with element to click or focus a control, and type to enter text.", "command_disabled");
     internal static Refusal ControlStopped() => new("interrupted",
         "Esc was pressed or the control indicator is no longer active. Control ended. Do not resume or reauthorize.", "control_stopped");
     internal static Refusal WindowClosed() => new("closed",

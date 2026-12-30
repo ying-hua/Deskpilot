@@ -67,7 +67,7 @@ Agent 操作界面时，大部分时间花在来回次数上：每次调用后�
 
 ## 暂时停用的命令
 
-`click` 和 `focus` 通过 UI Automation 执行，没有真实的鼠标按下，目前停用：不出现在 `help.commands` 和 MCP 的命令列表里，调用返回 `unsupported/command_disabled`，不消耗观察。点击和聚焦改用 `click-at`，给 `element` 即可，不需要截图。恢复时清空 `src\DeskPilot\Command.cs` 里的 `Paused` 并重新构建。
+`click`、`focus` 和 `set-value` 通过 UI Automation 执行，没有真实的鼠标或键盘输入，目前停用：不出现在 `help.commands` 和 MCP 的命令列表里，单独调用或放进 `steps` 都返回 `unsupported/command_disabled`，不消耗观察；控件的 `canSetValue` 也一律报告为假。点击和聚焦改用 `click-at`，给 `element` 即可，不需要截图；输入文字改用 `type`，每次最多 256 个 UTF-16 单元，替换原有内容时先发 `Ctrl+A`。恢复时清空 `src\DeskPilot\Command.cs` 里的 `Paused` 并重新构建。
 
 ## 指针操作
 
