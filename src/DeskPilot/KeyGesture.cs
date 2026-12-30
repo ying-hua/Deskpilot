@@ -5,7 +5,7 @@ internal sealed record KeyStroke(NativeInput.Input[] Modifiers, NativeInput.Inpu
 
 internal sealed class KeyGesture(IPointer device, IReadOnlyList<KeyStroke> strokes, Random random, CancellationToken token)
 {
-    internal const int MouseHoldMs = 70, KeyHoldMs = 150;
+    internal const int MouseHoldMs = 100, KeyHoldMs = 150;
 
     // A normal spread around the centre, never more than a third away from it.
     internal static int Around(Random random, int center)

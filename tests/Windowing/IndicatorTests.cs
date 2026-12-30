@@ -99,6 +99,31 @@ internal static partial class Program
                 && !running.Refresh(true, () => { }, () => Healthy), "irrevocable loss of a bound control prerequisite");
         }
 
+        foreach (var escape in new[] { false, true })
+        {
+            // Esc in the same moment as the window closes counts as Esc.
+            var request = MakeRequest(bound: true);
+            using var starter = IndicatorProtocol.Create(request.Id, IndicatorSignal.Stop);
+            var lifetime = new IndicatorLifetime(request);
+            using var done = new ManualResetEventSlim();
+            Check(lifetime.Activate(Healthy), "readiness before the window closes");
+            var server = Task.Run(() =>
+            {
+                while (!done.IsSet)
+                    if (lifetime.ProbeHandle.WaitOne(20)) lifetime.Refresh(true, () => { }, () => Healthy);
+            });
+            Check(ControlIndicator.IsActive(request.Id) && !ControlIndicator.TargetClosed(request.Id), "an open window is not closed");
+            done.Set();
+            server.Wait();
+            var asked = false;
+            Check(!lifetime.Refresh(false, () => { if (asked && escape) lifetime.Revoke(); },
+                () => { asked = true; return Healthy with { TargetAlive = false, TargetClosed = true }; }), "a closed window ends control");
+            lifetime.Dispose();
+            Check(!ControlIndicator.IsActive(request.Id) && ControlIndicator.TargetClosed(request.Id) == !escape, "closed window told apart from Esc");
+            ControlIndicator.Stop(request.Id);
+            Check(!ControlIndicator.TargetClosed(request.Id), "the signal is released");
+        }
+
         var expired = MakeRequest() with { ExpiresUtcTicks = DateTime.UtcNow.Ticks - 1 };
         using var expiredStop = IndicatorProtocol.Create(expired.Id, IndicatorSignal.Stop);
         using var past = new IndicatorLifetime(expired);
@@ -131,7 +156,7 @@ internal static partial class Program
         using var hung = new IndicatorLifetime(requestB);
         Check(hung.Activate(Healthy) && hung.Refresh(true, () => { }, () => Healthy), "simulated readiness");
         Check(!ControlIndicator.IsActive(requestB.Id) && hung.Stopped, "stale reply cannot authorize an unresponsive UI");
-        Console.WriteLine("PASS: readiness, expiry, session loss, target loss, bound caller exit, stop isolation and liveness timeout");
+        Console.WriteLine("PASS: readiness, expiry, session loss, target loss, closed window or Esc, bound caller exit, stop isolation and liveness timeout");
     }
 
     private static int ServeTestProbes()

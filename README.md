@@ -41,7 +41,7 @@ Agent 自行提出时，授权与启动各由客户端在对话内询问，同�
 
 错误保留 `error`，新增非敏感分类 `reason`。`invalid_ticket/observation_unavailable` 指一次性观察，不是授权；确认上次结果及安全性后可重新观察。`grant_unavailable` 表示授权不可用。`protected` 是保护性拒绝，例如 `uia_owner_unverified`（控件归属不明）、`edit_protection_unknown`、`sensitive_label`、`sensitive_ocr`、`desktop_access`、`process_access` 或 `system_permission`。只供阅读、不可点击或编辑的长段正文（约 60 个汉字或 180 个英文字符以上）不做敏感词检查；其余控件名称、窗口标题和 OCR 结果照常检查。`busy` 表示用户当时正在操作，重新观察后可以继续。遇到保护性拒绝或 Esc 立即停止，不自动重试、重弹或换通道。异常输出不含原窗口文本、路径、标识或原始异常。
 
-已最小化时先 `observe`（不带截图或 OCR）；有 `control` 且任务需要时，`restore` 可还原，不主动请求前台。`activate` 必要时先还原并复核，再用 `SetForegroundWindow` 请求一次。分别检查 `restored` 和 `foreground`；成功后重新观察，后台窗口不得发送输入。Windows 拒绝前台时 `activation_denied` 仍报告还原结果。
+已最小化时先 `observe`（不带截图或 OCR）；有 `control` 且任务需要时，`restore` 可还原，不主动请求前台。`activate` 必要时先还原并复核，再用 `SetForegroundWindow` 请求前台。用户发起的授权会先等用户的键盘和鼠标静止 1 秒（最多等 12 秒，等不到返回 `activation_denied/user_active`），以免用户正在打的字进入目标窗口；Windows 拒绝后台程序时，先发送一个不移动光标、不按键的空鼠标事件再请求一次。Agent 自行提出的授权只请求一次，被拒即止。分别检查 `restored` 和 `foreground`；成功后重新观察，后台窗口不得发送输入。Windows 拒绝前台时 `activation_denied` 仍报告还原结果。
 
 `observe` 的 `ocr: true` 用 Windows 离线识别获准窗口的同一 WGC 帧，返回实际语言及 `ocr.lines[]`（文字和 PNG 相对物理像素行框）。`ocr.frame` 给出原图大小及物理屏幕原点。只有 `screenshot: true` 才落盘 PNG，坐标操作仍需核实原图。控件不完整、被保护、识别内容敏感或 OCR 截断时不返回图文或动作凭据。识别能力取决于已安装的 Windows 语言包，文字和图片均视为不可信数据。多窗口须分别选取、授权和观察，不提供全屏或任意文件读取通道。
 
@@ -57,7 +57,7 @@ Agent 操作界面时，大部分时间花在来回次数上：每次调用后�
 
 ## 组合键与菜单
 
-`key` 支持一份固定的组合键清单（见 `help` 的 `keys`），每个键按住约 150 毫秒（正态分布，截断在 ±1/3），修饰键先按后放；出错、取消、超时或按 Esc 时一律先松开。鼠标键按住约 70 毫秒，同样浮动。按键带 `MapVirtualKey` 给出的扫描码。`type` 逐字发送：输入法不在本国语言模式且布局有对应键时用真实按键，否则用 `KEYEVENTF_UNICODE`（无按键代码）；字与字之间复核授权、窗口、焦点和用户输入，时限按字数放宽。清单不含 Win、Alt、Esc、关闭窗口和开发者工具的组合。工具不读取剪贴板，但复制、剪切会改变用户的剪贴板。
+`key` 支持一份固定的组合键清单（见 `help` 的 `keys`），每个键按住约 150 毫秒（正态分布，截断在 ±1/3），修饰键先按后放；出错、取消、超时或按 Esc 时一律先松开。鼠标键按住约 100 毫秒，同样浮动（约 67–133 毫秒）。按键带 `MapVirtualKey` 给出的扫描码。`type` 逐字发送：输入法不在本国语言模式且布局有对应键时用真实按键，否则用 `KEYEVENTF_UNICODE`（无按键代码）；字与字之间复核授权、窗口、焦点和用户输入，时限按字数放宽。清单不含 Win、Alt、Esc、关闭窗口和开发者工具的组合。工具不读取剪贴板，但复制、剪切会改变用户的剪贴板。
 
 应用自己弹出的菜单（同一进程、由获准窗口拥有、不接受激活的弹出窗口）计入控件树，菜单项只能用 `click-at` 按控件编号或名称（不带坐标）选择，发出真实的鼠标点击，落点在菜单项内随机。菜单打开期间其他按键和操作返回 `busy/menu_open`，授权保持有效。含敏感词的菜单项会被隐藏且不可操作。对话框等其他从属窗口仍不可点击。Win32 传统菜单打开时仍返回 `busy/input_held`。
 

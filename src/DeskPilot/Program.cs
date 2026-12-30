@@ -40,6 +40,8 @@ internal sealed class Refusal(string code, string message, string? reason = null
         "click and focus are turned off for now. Nothing was sent and the observation was not used. Observe with screenshot, then use click-at inside the control.", "command_disabled");
     internal static Refusal ControlStopped() => new("interrupted",
         "Esc was pressed or the control indicator is no longer active. Control ended. Do not resume or reauthorize.", "control_stopped");
+    internal static Refusal WindowClosed() => new("closed",
+        "The window was closed or hidden, for example because the last action finished with it. Nobody pressed Esc. Only this window's authorization is over; other work may go on.", "window_closed");
     internal static Refusal IndicatorUnavailable() => new("interrupted",
         "The control indicator and Esc stop could not be verified. Control is unavailable. Stop.", "indicator_unavailable");
     internal static Refusal TaskStopped() => new("interrupted",

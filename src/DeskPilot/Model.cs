@@ -33,6 +33,8 @@ internal interface IControlIndicator
 {
     Task<string> StartAsync(WindowInfo target, DateTimeOffset expiresUtc, bool bindToCaller, CancellationToken token);
     bool IsActive(string id);
+    // After IsActive said no: the window was closed or hidden. False for Esc and everything else.
+    bool TargetClosed(string id);
     void Stop(string id);
 }
 
@@ -42,7 +44,7 @@ internal sealed record AppId(string Id, string Package);
 internal sealed record InstalledApp(AppId Identity, string Name, Func<Task<bool>> Launch);
 internal sealed record AppChoices(AppId[] Items);
 internal sealed record Grant(Target Target, bool Control, int Revision = 0, string? LocalBinding = null,
-    string? IndicatorId = null, bool Stopped = false);
+    string? IndicatorId = null, bool Stopped = false, bool UserInitiated = false);
 internal sealed record FrameStamp(int X, int Y, int Width, int Height, byte[] Tiles)
 {
     // How far around a point the picture must be unchanged.
@@ -154,7 +156,10 @@ internal interface IDesktop
     Task<Frame> Capture(WindowInfo window, CancellationToken token);
     Task<OcrPage> ReadText(Frame frame, CancellationToken token);
     Task<WindowInfo> Restore(WindowInfo window, CancellationToken token);
-    Task<bool> RequestForeground(WindowInfo window, CancellationToken token);
+    // insist: the user asked for this, so ask in a way that Windows also grants to a program in the background.
+    Task<bool> RequestForeground(WindowInfo window, bool insist, CancellationToken token);
+    // How long the keyboard and mouse have been still.
+    long IdleMs { get; }
     bool Confirm(string prompt);
     Task<IReadOnlyList<InstalledApp>> Apps();
     bool Visible(Target target, Pixel point, bool inMenu = false);

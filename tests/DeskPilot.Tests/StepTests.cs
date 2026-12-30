@@ -199,6 +199,49 @@ internal static partial class Checks
         }
     }
 
+    private static void ClosedWindow()
+    {
+        // The first click makes the window go away: the indicator ends, and every call for the window fails.
+        static void Leave(Fixture f, bool closed) => f.Desktop.AfterEvent = e =>
+        {
+            if (e.Kind != "left-up")
+                return;
+            f.Indicator.Closed = closed;
+            f.Indicator.Escape();
+            f.Desktop.BeforeState = () => throw new InvalidOperationException("gone");
+        };
+        using (var f = new Fixture())
+        {
+            var revision = Start(f);
+            Leave(f, closed: true);
+            var result = Send(f, revision, Do("click-at", 2));
+            Require(result.GetProperty("ok").GetBoolean() && result.GetProperty("done").GetInt32() == 1 &&
+                Text(result.GetProperty("after"), "reason") == "window_closed" && !result.TryGetProperty("observeAgain", out _), "A dialog that closed was not reported as closed.");
+        }
+        foreach (var closed in new[] { true, false })
+        {
+            using var f = new Fixture();
+            var revision = Start(f);
+            Leave(f, closed);
+            var error = ExpectFailure(closed ? "closed" : "interrupted", closed ? "window_closed" : "control_stopped",
+                () => Send(f, revision, Do("click-at", 2), Do("click-at", 2)));
+            Require(error.Done == 1 && f.Desktop.Events.Count(e => e.Kind == "left-down") == 1, "Went on after the window was gone, or lost the count.");
+            f.Desktop.BeforeState = null;
+            Reject("interrupted", () => f.Run("observe", slot: LocalSlot));
+        }
+        using (var f = new Fixture())
+        {
+            // The window fails before anyone asks the indicator. Esc still counts as Esc.
+            var revision = Start(f);
+            f.Desktop.BeforeInspect = () =>
+            {
+                f.Indicator.Escape();
+                throw new InvalidOperationException("gone");
+            };
+            ExpectFailure("interrupted", "control_stopped", () => f.Run("move", new { revision, element = 2 }, LocalSlot));
+        }
+    }
+
     private static void StepRequests()
     {
         foreach (var steps in new[]

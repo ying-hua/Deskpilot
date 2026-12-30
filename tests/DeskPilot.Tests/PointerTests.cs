@@ -316,7 +316,7 @@ internal static partial class Checks
             {
                 case "secondary":
                     Require(effect is [{ Kind: "right-down" }, { Kind: "right-up" }] &&
-                        effect[1].AtMs - effect[0].AtMs is >= 47 and <= 93, "Wrong secondary click.");
+                        effect[1].AtMs - effect[0].AtMs is >= 66 and <= 134, "Wrong secondary click.");
                     break;
                 case "click-at":
                     Require(effect is [{ Kind: "left-down" }, { Kind: "left-up" }], "Wrong left click.");

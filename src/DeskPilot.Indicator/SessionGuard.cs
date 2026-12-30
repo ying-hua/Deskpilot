@@ -32,6 +32,10 @@ internal static class SessionGuard
             && GetWindowDisplayAffinity(hwnd, out var affinity) && affinity == 0;
     }
 
+    internal static bool TargetClosed(IndicatorRequest request, SafeProcessHandle process) => !Alive(process)
+        || GetWindowThreadProcessId((nint)request.Window, out var pid) != request.TargetThread || pid != request.TargetPid
+        || !IsWindowVisible((nint)request.Window);
+
     internal static bool Visible(nint window) => IsWindowVisible(window)
         && DwmGetWindowAttribute(window, 14, out var cloaked, sizeof(uint)) >= 0 && cloaked == 0;
 

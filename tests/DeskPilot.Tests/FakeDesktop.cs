@@ -29,6 +29,8 @@ internal sealed class FakeDesktop : IDesktop, IPointer
     internal int Prompts, Inspections, Captures, Launches, Listings;
     internal Action? BeforeFinal, BeforeInspect;
     internal Action? DuringOcr, DuringRestore, DuringActivation;
+    internal Func<long> Idle = () => 5000;
+    public long IdleMs => Idle();
     internal bool AcceptActivation = true, GainForeground = true;
     internal List<string> Operations { get; } = [];
     internal string ClassName = "FixtureClass";
@@ -93,11 +95,11 @@ internal sealed class FakeDesktop : IDesktop, IPointer
         DuringRestore?.Invoke();
         return Task.FromResult(result);
     }
-    public Task<bool> RequestForeground(WindowInfo window, CancellationToken token)
+    public Task<bool> RequestForeground(WindowInfo window, bool insist, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         Checks.Require(window == Window && !window.Minimized, "Activation used a stale or minimized window.");
-        Operations.Add("foreground");
+        Operations.Add(insist ? "insist" : "foreground");
         if (AcceptActivation && GainForeground)
             Input = Input with { Foreground = Window.Id, Focus = 39 };
         DuringActivation?.Invoke();

@@ -215,7 +215,7 @@ internal static partial class Checks
         d.Events.Clear();
         f.Run("click-at", new { revision = Revision(), element = 4 }, LocalSlot);
         var press = d.Events.Where(e => e.Kind is not ("move" or "hit-test")).ToArray();
-        Require(press is [{ Kind: "left-down" }, { Kind: "left-up" }] && press[1].AtMs - press[0].AtMs is >= 46 and <= 94 &&
+        Require(press is [{ Kind: "left-down" }, { Kind: "left-up" }] && press[1].AtMs - press[0].AtMs is >= 66 and <= 134 &&
             Inner(paste.View.Bounds!.Value).Contains(press[0].Position) && press[0].Position == press[1].Position && d.Sent.Count == 1,
             "The menu item did not get exactly one real click.");
         // The menu closes, and the keyboard works again under the same grant.
@@ -277,7 +277,7 @@ internal static partial class Checks
         Require(Trace(d.KeyEvents) == "+11 +56 -56 -11" && !f.Indicator.Running, "Esc during a combination left a key held or control active.");
         f.Run("revoke", slot: LocalSlot);
         var clicks = Enumerable.Range(0, 200).Select(seed => KeyGesture.Around(new Random(seed), KeyGesture.MouseHoldMs)).ToArray();
-        Require(clicks.Min() >= 46 && clicks.Max() <= 94 && clicks.Average() is > 67 and < 73 && clicks.Distinct().Count() > 8, "Wrong mouse hold spread.");
+        Require(clicks.Min() >= 66 && clicks.Max() <= 134 && clicks.Average() is > 97 and < 103 && clicks.Distinct().Count() > 8, "Wrong mouse hold spread.");
         foreach (var key in new[] { "Ctrl+W", "Ctrl+Shift+I", "Ctrl+Esc", "Alt+F4", "Alt+Tab", "Win+V", "ctrl+c", "Ctrl+", "V+Ctrl" })
             Reject("bad_request", () => Command.Parse("key", JsonSerializer.SerializeToUtf8Bytes(
                 new { revision = 1, element = 3, key }), local: true));

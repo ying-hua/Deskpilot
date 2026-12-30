@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -6,6 +7,9 @@ namespace DeskPilot.Windowing;
 
 public static class ControlIndicator
 {
+    // The signal is gone with the indicator process unless someone else holds it too.
+    private static readonly ConcurrentDictionary<string, EventWaitHandle> closed = new();
+
     public static async Task<string> StartAsync(WindowInfo target, DateTimeOffset expiresUtc, bool bindToCaller,
         CancellationToken token)
     {
@@ -96,6 +100,8 @@ public static class ControlIndicator
             using var probe = IndicatorProtocol.Open(id, IndicatorSignal.Probe);
             using var reply = IndicatorProtocol.Open(id, IndicatorSignal.Reply);
             if (probe == null || reply == null) return false;
+            if (!closed.ContainsKey(id) && IndicatorProtocol.Open(id, IndicatorSignal.Closed) is { } signal && !closed.TryAdd(id, signal))
+                signal.Dispose();
 
             // Require a fresh response from the UI thread, never a cached "ready" bit.
             reply.Reset();
@@ -115,6 +121,21 @@ public static class ControlIndicator
         if (!IndicatorProtocol.IsId(id)) return;
         using var stop = IndicatorProtocol.Open(id, IndicatorSignal.Stop);
         stop?.Set();
+        if (closed.TryRemove(id, out var signal)) signal.Dispose();
+    }
+
+    // Whether an indicator that is no longer active ended because its window was closed or hidden.
+    // Only known to a process that has seen the indicator active.
+    public static bool TargetClosed(string id)
+    {
+        try
+        {
+            return closed.TryGetValue(id, out var signal) && signal.WaitOne(0);
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
     }
 
     [DllImport("kernel32.dll")]
